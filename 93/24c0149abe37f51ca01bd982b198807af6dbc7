@@ -1,0 +1,101 @@
+src/models/cli.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 48-55,67-71,75,179,191,195
+  s_626d0dd9ad6866::t_acb7c73408a83d 56-66,181,254
+tests/providers.test.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 228,322
+.github/workflows/release.yml
+  s_626d0dd9ad6866::t_acb7c73408a83d 2,4,7-8,11,25-32,38-39,47,50-52,56-66
+.github/workflows/self-review.yml
+  s_626d0dd9ad6866::t_acb7c73408a83d 20-30,32,36
+src/cli.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 183,185,187,194,361
+  s_626d0dd9ad6866::t_acb7c73408a83d 364
+src/git/repo.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 226-227
+src/security/text.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 3
+src/models/openai.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 147
+CONTRIBUTING.md
+  s_626d0dd9ad6866::t_acb7c73408a83d 3-5
+README.md
+  s_626d0dd9ad6866::t_acb7c73408a83d 40
+  s_626d0dd9ad6866::t_cdd0b3b86c73ee 199
+src/analysis/typescript-worker.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 109
+  s_626d0dd9ad6866::t_1120838145dbb2 12,106
+schemas/config.schema.json
+  s_626d0dd9ad6866::t_cdd0b3b86c73ee 380
+src/github/client.ts
+  s_626d0dd9ad6866::t_1120838145dbb2 167,178
+src/telemetry/otlp.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 23-25,28,32
+src/version.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 1-4
+tests/reproduce.test.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 170,172
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 164,179,209,211
+tsconfig.json
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 10-16
+tests/review.test.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 877-878
+scripts/build.ts
+  s_626d0dd9ad6866::t_5cbe18bd6b74c8 17
+  s_626d0dd9ad6866::t_acb7c73408a83d 3
+src/reproduce.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 3
+tests/action.test.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 120,139
+tests/typed.test.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 37
+src/evals/importers.ts
+  s_626d0dd9ad6866::t_1120838145dbb2 50,96,127
+docs/architecture.md
+  s_626d0dd9ad6866::t_cdd0b3b86c73ee 57
+  s_626d0dd9ad6866::t_acb7c73408a83d 39
+  s_626d0dd9ad6866::t_1688adfff5ee60 58
+src/evals/harness.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 139,244
+src/github/publisher.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 7,134
+docs/threat-model.md
+  s_626d0dd9ad6866::t_acb7c73408a83d 24
+.github/workflows/ci.yml
+  s_626d0dd9ad6866::t_acb7c73408a83d 24-25,28,31
+.gitignore
+  s_626d0dd9ad6866::t_acb7c73408a83d 2
+AGENTS.md
+  s_626d0dd9ad6866::t_acb7c73408a83d 3-5
+package.json
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 3,41-43,46
+src/config/load.ts
+  s_626d0dd9ad6866::t_cdd0b3b86c73ee 71,83-87,89-90
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 5,61,64,79-82,88,91-92,95,98,104,106
+  s_626d0dd9ad6866::t_acb7c73408a83d 102
+tests/policy.test.ts
+  s_626d0dd9ad6866::t_acb7c73408a83d 23-24
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 22,25-32
+tests/exports.test.ts
+  s_626d0dd9ad6866::t_1120838145dbb2 73
+src/config/schema.ts
+  s_626d0dd9ad6866::t_cdd0b3b86c73ee 131-136
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 37-38
+src/analysis/symbols.ts
+  s_626d0dd9ad6866::t_7f3b30b53d0b51 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9324c0149abe37f51ca01bd982b198807af6dbc7",
+  "prompts": {},
+  "sessions": {
+    "s_626d0dd9ad6866": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fc9b108-1588-49d5-9656-fcb531b2ec58",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
