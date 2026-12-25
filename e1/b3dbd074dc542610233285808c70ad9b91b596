@@ -1,0 +1,77 @@
+action.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 75-76
+src/github/publisher.ts
+  s_c04bd431a3ad77::t_33a7df96001fb1 181,200
+src/reproduce.ts
+  s_c04bd431a3ad77::t_33a7df96001fb1 25-26,28,32,38,40,45,50,56,65
+  s_c04bd431a3ad77::t_86216ef1c4144a 9,53
+.github/workflows/release.yml
+  s_c04bd431a3ad77::t_86216ef1c4144a 14-15,128
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 13,19-21,25-27,36,61,65,81-115,129
+src/action.ts
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 33
+  s_c04bd431a3ad77::t_86216ef1c4144a 5,19,42,113,115-118
+  s_c04bd431a3ad77::t_33a7df96001fb1 3,9-18,20-22,26-30,34-35,39-41,43-45,48,53,57,59,63,70,73-74,77,80,82,88-89,95-98,101,104,124-125
+.github/workflows/ci.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 6,8-10,12-25,27,30-31
+src/github/client.ts
+  s_c04bd431a3ad77::t_33a7df96001fb1 2,17-19,182-184
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 270
+confirm/action.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 30-31
+docs/threat-model.md
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 13,24
+docs/reproduction.md
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 26,30,70
+.github/workflows/self-review.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 6,12,17-19,32
+  s_c04bd431a3ad77::t_4f2be76e0fc012 21-22,36-37
+src/telemetry/otlp.ts
+  s_c04bd431a3ad77::t_4322462850cfd2 1
+  s_c04bd431a3ad77::t_33a7df96001fb1 31
+src/security/text.ts
+  s_c04bd431a3ad77::t_4322462850cfd2 25-33
+src/git/repo.ts
+  s_c04bd431a3ad77::t_86216ef1c4144a 26-28,60
+README.md
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 19,29-31,129
+  s_c04bd431a3ad77::t_f5ec5771489b09 130
+src/runner.ts
+  s_c04bd431a3ad77::t_4f2be76e0fc012 4
+  s_c04bd431a3ad77::t_33a7df96001fb1 1,3,5-60,62-84,87-88,95-101
+  s_c04bd431a3ad77::t_86216ef1c4144a 2,61,85-86,89-94
+.github/workflows/evaluation.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 14-16,19,22-23,31,44-45
+src/config/load.ts
+  s_c04bd431a3ad77::t_33a7df96001fb1 60-65,69-70
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 1,74
+  s_c04bd431a3ad77::t_81bbf9b19ae985 71,75
+tests/runner.test.ts
+  s_c04bd431a3ad77::t_b83506b05484b1 1-4,6-69,79-108
+  s_c04bd431a3ad77::t_4322462850cfd2 5,70-78
+src/models/cli.ts
+  s_c04bd431a3ad77::t_4322462850cfd2 257
+  s_c04bd431a3ad77::t_86216ef1c4144a 23-24,89,157,214
+reproduce/action.yml
+  s_c04bd431a3ad77::t_2c7bbedf62cd8e 24-25
+src/telemetry/telemetry.ts
+  s_c04bd431a3ad77::t_33a7df96001fb1 31,40
+src/report/sarif-import.ts
+  s_c04bd431a3ad77::t_4322462850cfd2 8,139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1b3dbd074dc542610233285808c70ad9b91b596",
+  "prompts": {},
+  "sessions": {
+    "s_c04bd431a3ad77": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "48289cdb-57fc-4792-89e1-7b4685f0b7d4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
