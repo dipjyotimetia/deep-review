@@ -14,7 +14,7 @@ jobs:
     # The plan is the owner's, for their own work only. Forks and Dependabot would not get the token either.
     if: github.event.pull_request.draft == false && github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
       # The default branch is trusted here. Other repositories should pin a commit SHA.
@@ -23,7 +23,9 @@ jobs:
         with:
           github-token: ${{ github.token }}
           provider: claude-code
-          profile: balanced
+          # Also raises the limits for calls and time, which would otherwise end the review before the money does.
+          profile: deep
+          max-cost-usd: "2"
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       - if: always() && steps.review.outputs.report-path != ''
