@@ -22,6 +22,8 @@ export interface ScriptedFinding {
   verdict?: Partial<Verdict>;
   /** Used for the second judge. Falls back to `verdict`. */
   secondVerdict?: Partial<Verdict>;
+  /** The answer when the finding is checked again. The default looks whether the line is still there. */
+  recheck?: { status: "fixed" | "withdrawn" | "present" | "unclear"; reason: string };
 }
 
 interface ShownEvidence {
@@ -76,6 +78,7 @@ export class ScriptedProvider implements ModelProvider {
         // Fixed when the line that a scripted finding points at is gone from the current code.
         const f = this.findings.find((x) => request.user.includes(x.title));
         const now = evidence.filter((e) => e.revision === "head");
+        if (f?.recheck) return { ...f.recheck, supporting_evidence_ids: now.slice(0, 1).map((e) => e.id) };
         const gone = f !== undefined && now.length > 0 && !now.some((e) => e.text.includes(f.anchor.quote));
         return { status: gone ? "fixed" : "present", supporting_evidence_ids: now.slice(0, 1).map((e) => e.id), reason: gone ? "The line was corrected." : "The line is still there." };
       }

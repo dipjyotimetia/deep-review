@@ -1,5 +1,6 @@
 import { parseDocument } from "yaml";
 import * as z from "zod/v4";
+import { crossVendor, PROVIDERS, type ProviderId } from "../models/catalog.ts";
 import { sha256 } from "../security/hash.ts";
 import { ConfigSchema, PROFILES, type Config, type Profile } from "./schema.ts";
 
@@ -27,6 +28,8 @@ export interface ConfigOverrides {
   /** Sets models.provider. */
   provider?: string;
   maxCostUsd?: number;
+  /** Providers that the action was given a key for. */
+  withKey?: readonly ProviderId[];
 }
 
 export class ConfigError extends Error {}
@@ -65,9 +68,27 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
   if (overrides.provider !== undefined) merged = merge(merged, { models: { provider: overrides.provider } });
   if (overrides.maxCostUsd !== undefined) merged = merge(merged, { budget: { "max-cost-usd": overrides.maxCostUsd } });
 
+  merged = pickJudges(merged, overrides.withKey ?? []);
+
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) throw new ConfigError(`Invalid configuration:\n${z.prettifyError(result.error)}`);
   return result.data;
+}
+
+/** Settled before anything runs, so the digest covers it. This is a choice, and never a fallback after an error. */
+function pickJudges(merged: Json, withKey: readonly ProviderId[]): Json {
+  const models = merged.models ?? {};
+  // Anything else is a mistake that the schema reports.
+  if (!isObject(models) || (models["cross-vendor-judge"] ?? true) !== true) return merged;
+  const primary = PROVIDERS.find((p) => p === (models.provider ?? "anthropic"));
+  const pick = primary && crossVendor(primary, withKey);
+  if (!pick) return merged;
+  const untouched = (role: unknown) => role === undefined || (isObject(role) && role.provider === undefined && role.model === undefined);
+  // A judge that somebody chose may already be from the vendor that would be picked for the second opinion.
+  if (!untouched(models.judge)) return merged;
+  const chosen: Json = { judge: { provider: pick.judge } };
+  if (untouched(models.escalation)) chosen.escalation = { provider: pick.escalation };
+  return merge(merged, { models: chosen });
 }
 
 const canonical = (value: unknown): unknown =>

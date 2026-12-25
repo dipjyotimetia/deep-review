@@ -1,0 +1,41 @@
+{
+  "description": "A maintainer replies that the only caller checks for an empty list. The code proves it, so the finding is taken back.",
+  "tags": [
+    "typescript",
+    "reply"
+  ],
+  "pullRequest": {
+    "title": "Simplify the average",
+    "body": ""
+  },
+  "defects": [],
+  "earlier": {
+    "path": "src/invoice.ts",
+    "line": 8,
+    "symbol": "averagePrice",
+    "category": "correctness",
+    "text": "Average is NaN for an empty invoice. averagePrice divides by lines.length without a check, so an empty invoice shows NaN.",
+    "reply": "Not possible: renderAverage returns early when there are no lines, and nothing else calls this.",
+    "withdrawn": true
+  },
+  "scripted": [
+    {
+      "title": "Average is NaN for an empty invoice",
+      "claim": "averagePrice divides by lines.length without a check.",
+      "category": "correctness",
+      "severity": "medium",
+      "anchor": {
+        "path": "src/invoice.ts",
+        "quote": "  return total / lines.length;"
+      },
+      "symbols": [
+        "averagePrice"
+      ],
+      "verdict": {},
+      "recheck": {
+        "status": "withdrawn",
+        "reason": "renderAverage returns before the call when the list is empty."
+      }
+    }
+  ]
+}

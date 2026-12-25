@@ -210,3 +210,36 @@ describe("choosing providers", () => {
     expect(() => new PriceTable().forProvider("openai").costMicros("grok-9", usage)).toThrow("No price");
   });
 });
+
+describe("a judge from another vendor", () => {
+  const judges = (yaml: string | null, ...withKey: ProviderId[]) => {
+    const { generator, judge, escalation } = parseConfig(yaml, { withKey }).models;
+    return [generator, judge, escalation].map((r) => r.provider);
+  };
+  test("is used when there is a key for one", () => {
+    expect(judges(null, "anthropic")).toEqual(["anthropic", "anthropic", "anthropic"]);
+    expect(judges(null, "anthropic", "openai")).toEqual(["anthropic", "openai", "anthropic"]);
+    expect(judges(null, "gemini", "openai", "anthropic")).toEqual(["anthropic", "openai", "gemini"]);
+    expect(judges("models: { provider: openai }", "openai", "gemini", "anthropic")).toEqual(["openai", "gemini", "anthropic"]);
+    expect(parseConfig(null, { withKey: ["anthropic", "openai"] }).models.judge.model).toBe("gpt-6.2-sol");
+  });
+  test("a subscription and an API of the same vendor are not two opinions", () => {
+    expect(judges("models: { provider: claude-code }", "anthropic")).toEqual(["claude-code", "claude-code", "claude-code"]);
+    expect(judges("models: { provider: claude-code }", "anthropic", "gemini")).toEqual(["claude-code", "gemini", "claude-code"]);
+  });
+  test("what the configuration says wins", () => {
+    expect(judges("models: { cross-vendor-judge: false }", "anthropic", "openai")).toEqual(["anthropic", "anthropic", "anthropic"]);
+    expect(judges("models: { judge: { provider: gemini } }", "anthropic", "openai", "gemini")).toEqual(["anthropic", "gemini", "anthropic"]);
+    expect(judges("models: { judge: { model: claude-opus-5-6 } }", "anthropic", "openai")).toEqual(["anthropic", "anthropic", "anthropic"]);
+    expect(judges("models: { escalation: { model: claude-opus-5-6 } }", "anthropic", "openai", "gemini")).toEqual(["anthropic", "openai", "anthropic"]);
+    expect(parseConfig("models: { judge: { effort: high } }", { withKey: ["anthropic", "openai"] }).models.judge).toMatchObject({ provider: "openai", effort: "high" });
+  });
+  test("the key of another vendor alone does not start half a review", () => {
+    const config = parseConfig(null, { withKey: ["openai"] });
+    expect(() => new ProviderRouter(config, { keys: { openai: "a" } })).toThrow(MissingCredentials);
+  });
+  test("mistakes in the configuration are still reported", () => {
+    expect(() => parseConfig("models: 3", { withKey: ["anthropic", "openai"] })).toThrow("Invalid configuration");
+    expect(() => parseConfig("models: { judge: 3 }", { withKey: ["anthropic", "openai"] })).toThrow("Invalid configuration");
+  });
+});

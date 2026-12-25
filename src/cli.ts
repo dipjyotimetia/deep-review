@@ -12,7 +12,7 @@ import { ScriptedProvider } from "./evals/scripted.ts";
 import { GitRepo } from "./git/repo.ts";
 import { GitHubClient } from "./github/client.ts";
 import { PROVIDERS } from "./models/catalog.ts";
-import { KEYED, ProviderRouter, type Credentials } from "./models/router.ts";
+import { KEYED, ProviderRouter, providersOf, type Credentials } from "./models/router.ts";
 import { runPipeline } from "./orchestrator/pipeline.ts";
 import { loadRules, reviewPullRequest } from "./orchestrator/review.ts";
 import { toSarif } from "./report/sarif.ts";
@@ -70,19 +70,21 @@ const { values, positionals } = parseArgs({
 
 class UsageError extends Error {}
 
-function createProvider(config: Config): ProviderRouter {
-  const credentials: Credentials = { keys: {} };
+function credentials(): Credentials {
+  const keys: Credentials["keys"] = {};
   for (const id of KEYED) {
     const key = process.env[`${id.toUpperCase().replaceAll("-", "_")}_API_KEY`];
-    if (key) credentials.keys[id] = key;
+    if (key) keys[id] = key;
   }
-  return new ProviderRouter(config, credentials);
+  return { keys };
 }
+
+const createProvider = (config: Config): ProviderRouter => new ProviderRouter(config, credentials());
 
 function overrides() {
   const cost = values["max-cost-usd"];
   if (cost !== undefined && !(Number(cost) > 0)) throw new UsageError("--max-cost-usd must be a positive number");
-  return { ...(values.provider ? { provider: values.provider } : {}), ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
+  return { withKey: KEYED.filter((id) => credentials().keys[id]), ...(values.provider ? { provider: values.provider } : {}), ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
 }
 
 function interrupt(): AbortSignal {
@@ -208,12 +210,12 @@ async function evaluate(): Promise<number> {
   let matcher: Matcher | undefined;
   if (!scripted && cases.some((c) => c.defects.some((d) => !d.lines))) {
     const matching = values["match-provider"] ? parseConfig(null, { provider: values["match-provider"] }) : config;
-    if (!values["match-provider"]) console.warn("Warning: the provider that is being measured also decides which comments are right. Use --match-provider to pick another one.\n");
+    if (providersOf(config).includes(matching.models.judge.provider)) console.warn(`Warning: ${matching.models.judge.provider} is being measured and also decides which comments are right. Use --match-provider to pick another one.\n`);
     matcher = modelMatcher(createProvider(matching), matching);
   }
   if (!scripted) {
     const ceiling = cases.length * names.length * runs * config.budget["max-cost-usd"];
-    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), ${runs} run(s) each, against the real API. Spending limit: $${ceiling.toFixed(2)}`);
+    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), ${runs} run(s) each, against the real API. Judge: ${config.models.judge.provider}/${config.models.judge.model}. Spending limit: $${ceiling.toFixed(2)}`);
   } else console.log("Scripted replies: this checks the pipeline's decisions. It does not measure model quality.\n");
 
   const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider ?? config.models.provider, dataset: values.dataset, at: new Date().toISOString() };
@@ -233,10 +235,10 @@ async function evaluate(): Promise<number> {
     );
     const results = rounds.flat();
     for (const r of results) {
-      const good = r.falsePositives === 0 && r.missed.length === 0;
+      const good = r.falsePositives === 0 && r.missed.length === 0 && r.wrongAnswers === 0;
       if (!good) regressions++;
       if (name === "full" || names.length === 1) {
-        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}`);
+        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}`);
       }
     }
     const m = { ...summarise(results), stability: stability(rounds) };

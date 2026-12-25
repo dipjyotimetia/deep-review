@@ -3,6 +3,7 @@ import { GitHubError, type Comment, type GitHubPort, type InlineComment, type Pu
 
 const READ_ATTEMPTS = 3;
 const TIMEOUT_MS = 20_000;
+const INSIDERS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export class GitHubClient implements GitHubPort {
   private readonly octokit: ReturnType<typeof getOctokit>;
@@ -92,12 +93,21 @@ export class GitHubClient implements GitHubPort {
   }
 
   private async all(
-    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string } | null; reactions?: { "+1": number; "-1": number } }[] }>,
+    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string; type?: string } | null; author_association?: string; in_reply_to_id?: number; reactions?: { "+1": number; "-1": number } }[] }>,
   ): Promise<Comment[]> {
     const out: Comment[] = [];
     for (let page = 1; ; page++) {
       const { data } = await this.read((request) => fetchPage(page, request));
-      for (const c of data) out.push({ id: c.id, author: c.user?.login ?? "", body: c.body ?? "", reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 } });
+      for (const c of data) {
+        out.push({
+          id: c.id,
+          author: c.user?.login ?? "",
+          body: c.body ?? "",
+          reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 },
+          ...(c.in_reply_to_id === undefined ? {} : { replyTo: c.in_reply_to_id }),
+          trusted: c.user?.type === "User" && INSIDERS.has(c.author_association ?? ""),
+        });
+      }
       if (data.length < 100) return out;
     }
   }

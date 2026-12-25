@@ -51,6 +51,10 @@
         "resolve-fixed": {
           "default": true,
           "type": "boolean"
+        },
+        "read-replies": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -71,6 +75,10 @@
             "codex",
             "copilot"
           ]
+        },
+        "cross-vendor-judge": {
+          "default": true,
+          "type": "boolean"
         },
         "base-url": {
           "type": "string"

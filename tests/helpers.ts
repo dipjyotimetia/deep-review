@@ -73,13 +73,16 @@ export class FakeGitHub implements GitHubPort {
   async createIssueComment(body: string) {
     this.comments.push({ id: this.nextId++, author: BOT, body });
   }
+  reply(to: number, body: string, trusted = true, author = "dana") {
+    this.inline.push({ id: this.nextId++, author, body, replyTo: to, trusted, path: "", line: 0, side: "RIGHT" });
+  }
   resolved: string[] = [];
   mayResolve = true;
   async updateReviewComment(id: number, body: string) {
     this.inline.find((c) => c.id === id)!.body = body;
   }
   async reviewThreads(): Promise<ReviewThread[]> {
-    return this.inline.map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
+    return this.inline.filter((c) => c.replyTo === undefined).map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
   }
   async resolveThread(id: string) {
     if (!this.mayResolve) throw new GitHubError("forbidden", "rejected", null);

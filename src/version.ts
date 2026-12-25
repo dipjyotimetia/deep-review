@@ -1,4 +1,4 @@
-export const ENGINE_VERSION = "0.3.0";
+export const ENGINE_VERSION = "0.4.0";
 
 /** Bump when gates, scoring or prompts change in a way that can alter which findings publish. */
-export const POLICY_VERSION = "3";
+export const POLICY_VERSION = "4";

@@ -23,6 +23,10 @@ export interface Comment {
   body: string;
   /** Anyone who can see the pull request can react, so these are only counted. */
   reactions?: { up: number; down: number };
+  /** The comment that started the thread, when this is a reply. */
+  replyTo?: number;
+  /** Written by a person who owns the repository, belongs to its organisation or was invited to it. */
+  trusted?: boolean;
 }
 
 export interface ReviewThread {

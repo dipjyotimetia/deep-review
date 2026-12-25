@@ -2,11 +2,15 @@ import * as z from "zod/v4";
 import { CATEGORIES, type ApprovedFinding } from "../contracts.ts";
 import type { Issue } from "../ranking/dedupe.ts";
 import type { Comment } from "./port.ts";
+import type { Response } from "./replies.ts";
 
 /**
  * Review state lives in hidden HTML comments on the bot's own comments, so there is no database.
  * Anyone can type such a marker, so it only counts when the bot account wrote the comment.
  */
+const CLOSED = ["wont-fix", "rejected", "withdrawn"] as const;
+export type Closed = (typeof CLOSED)[number];
+
 const FindingMark = z.object({
   fp: z.string().regex(/^[0-9a-f]{32}$/),
   path: z.string(),
@@ -19,6 +23,10 @@ const FindingMark = z.object({
   head: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
   /** Commit in which a later review found it fixed. */
   fixed: z.string().optional(),
+  /** Settled without a fix. It is not checked again, and not reported again either. */
+  closed: z.enum(CLOSED).optional(),
+  /** The last reply that was checked against the code. */
+  heard: z.number().optional(),
   /** A generated test passes on the base commit and fails on `head`. */
   reproduced: z.boolean().optional(),
 });
@@ -54,6 +62,8 @@ export interface KnownFinding extends Issue {
   fingerprint: string;
   commentId: number;
   head?: string | undefined;
+  closed?: Closed | undefined;
+  heard?: number | undefined;
 }
 
 export const findingMark = (f: ApprovedFinding, head: string): string =>
@@ -71,10 +81,17 @@ export const findingMark = (f: ApprovedFinding, head: string): string =>
 const FINDING_MARK = /<!-- deep-review:finding:v1 [A-Za-z0-9_-]+ -->\s*$/;
 
 /** Keeps the original comment readable below the note. Null when the comment is not one of ours. */
-export function markFixed(body: string, note: string, commit: string): string | null {
+export function markDone(body: string, note: string, how: { fixed: string } | { closed: Closed }): string | null {
   const mark = decode("finding", FindingMark, body);
   if (!mark) return null;
-  return `${note}\n\n<details><summary>Original finding</summary>\n\n${body.replace(FINDING_MARK, "").trim()}\n\n</details>\n\n${encode("finding", { ...mark, fixed: commit })}`;
+  return `${note}\n\n<details><summary>Original finding</summary>\n\n${body.replace(FINDING_MARK, "").trim()}\n\n</details>\n\n${encode("finding", { ...mark, ...how })}`;
+}
+
+/** Answers a reply inside the comment, so that nobody gets another notification. */
+export function markHeard(body: string, note: string, reply: number): string | null {
+  const mark = decode("finding", FindingMark, body);
+  if (!mark || (mark.heard ?? 0) >= reply) return null;
+  return `${body.replace(FINDING_MARK, "").trim()}\n\n${note}\n\n${encode("finding", { ...mark, heard: reply })}`;
 }
 
 /** Null when the comment is not one of ours, or already says so. */
@@ -103,17 +120,25 @@ export interface Feedback {
   fixed: number;
   /** Threads that a person closed without a fix that the review could see. */
   resolved: number;
+  /** Closed by a reply: correct but not worth fixing, or wrong. */
+  wontFix: number;
+  rejected: number;
+  /** Taken back, because a reply pointed at code that disproves it. */
+  withdrawn: number;
   up: number;
   down: number;
 }
 
-export function feedbackOn(comments: Comment[], bot: string, settled: ReadonlySet<number>): Feedback {
-  const out: Feedback = { reported: 0, fixed: 0, resolved: 0, up: 0, down: 0 };
+export function feedbackOn(comments: Comment[], bot: string, settled: ReadonlySet<number>, replies: ReadonlyMap<number, Response>): Feedback {
+  const out: Feedback = { reported: 0, fixed: 0, resolved: 0, wontFix: 0, rejected: 0, withdrawn: 0, up: 0, down: 0 };
   for (const c of comments) {
     const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;
     if (!mark) continue;
     out.reported++;
+    const closed = mark.closed ?? replies.get(c.id)?.decision?.kind;
     if (mark.fixed) out.fixed++;
+    else if (closed === "wont-fix") out.wontFix++;
+    else if (closed) out[closed]++;
     else if (settled.has(c.id)) out.resolved++;
     out.up += c.reactions?.up ?? 0;
     out.down += c.reactions?.down ?? 0;

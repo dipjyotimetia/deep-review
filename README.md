@@ -71,22 +71,40 @@ Set `models.provider` in the configuration, or the action's `provider` input.
 | `openai-compatible` | `openai-compatible-api-key`, if the server wants one | none, set `base-url` and every `model` |
 | `claude-code`, `codex`, `copilot` | a subscription, see [docs/subscriptions.md](docs/subscriptions.md) | see there |
 
-Each role can have its own provider. A judge from another vendor does not share the blind spots of the model that proposed the finding:
+**Give it a second key, and another vendor judges.** A judge from another vendor does not share the blind spots of the model that proposed the finding. When the action gets a key for a second vendor, that vendor's strong model becomes the judge. Critical findings then need the approval of both, or of a third vendor if there is a key for one as well.
+
+```yaml
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}   # proposes
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}         # judges
+```
+
+With one key, the same vendor's strong model judges. You can also choose for each role, and what you write wins. `cross-vendor-judge: false` turns the automatic choice off:
 
 ```yaml
 models:
   provider: anthropic
-  judge: { provider: openai }
-  escalation: { provider: gemini }
+  judge: { provider: gemini }
+  escalation: { provider: openai }
 ```
 
-Code goes to every provider you name and to no other. If one of them fails, there is no silent switch. When none of the credentials are there the review is skipped, and when only some are missing it fails.
+Code goes to the providers you name or give a key for, and to no other. If one of them fails, there is no silent switch. When none of the credentials are there the review is skipped, and when only some are missing it fails.
 
 Models that are not in the built-in price table need a price under `models.pricing`, because the budget cannot be enforced without one.
 
 ## More it can do
 
 **Close what was fixed.** After a push, open findings whose code changed are checked again. Fixed ones get a note in the comment. GitHub only lets the workflow token resolve the thread as well if the job has `contents: write`. That is a lot of permission for a small convenience, so the example above leaves it out.
+
+**Listen to replies.** Reply to a comment, and the next review acts on it. This needs no command:
+
+| Reply | What happens |
+|---|---|
+| "Won't fix", "accepted risk" | Closed. It is not checked or reported again |
+| "False positive", "by design", "not a bug" | The same, and counted as a mistake of the reviewer |
+| A reason, such as "the caller checks for null" | The judge reads it next to the code. If the code proves it, the finding is withdrawn. If not, the comment says why it stays open |
+
+Start the reply with those words. Only owners, members and collaborators count, and GitHub does not always show the workflow that somebody is a member of the organisation when they keep that private. Replies are read when a review runs, so after the next push. `review.read-replies: false` turns this off.
 
 **Code scanning.** The `sarif-path` output holds the verified findings. Give the step `id: review` and the job `security-events: write`:
 
@@ -145,7 +163,7 @@ bun run eval --provider anthropic --experiment all    # what is each stage worth
 bun src/cli.ts import --format reviewbench --input ReviewBench --output evals/reviewbench --limit 20
 ```
 
-Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 13 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
+Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 17 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
 
 ## Cost
 

@@ -2,11 +2,20 @@ import type { ApprovedFinding, ReviewSnapshot } from "../contracts.ts";
 import { sameIssue } from "../ranking/dedupe.ts";
 import { issueOf } from "../orchestrator/pipeline.ts";
 import type { EvidenceStoreView } from "../telemetry/report.ts";
-import type { FixedFinding } from "../orchestrator/revalidate.ts";
-import { safeInline } from "../security/text.ts";
-import { knownFindings, markFixed, previousSummary, type KnownFinding } from "./metadata.ts";
+import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
+import { safeCode, safeInline } from "../security/text.ts";
+import { knownFindings, markDone, markHeard, previousSummary, type Closed, type KnownFinding } from "./metadata.ts";
 import { GitHubError, type GitHubPort } from "./port.ts";
 import { renderFinding } from "./render.ts";
+import type { Decision } from "./replies.ts";
+
+export interface FollowUps {
+  fixed: FixedFinding[];
+  decided: { finding: KnownFinding; kind: Decision; author: string }[];
+  answers: Answer[];
+}
+
+const CLOSING: Record<Decision, string> = { "wont-fix": "Won't fix", rejected: "Not a defect" };
 
 export interface PublicationResult {
   posted: ApprovedFinding[];
@@ -97,17 +106,28 @@ export async function publishFindings(
 }
 
 /**
- * Notes the fix in the comment itself, then resolves the thread. GitHub only lets a workflow token resolve
- * threads when it also has `contents: write`, so without that the note is all there is.
+ * Notes what became of a finding in the comment itself, then resolves the thread. GitHub only lets a workflow
+ * token resolve threads when it also has `contents: write`, so without that the note is all there is.
  */
-export async function publishFixed(github: GitHubPort, fixed: FixedFinding[], headSha: string): Promise<{ marked: number; resolved: number }> {
-  if (fixed.length === 0) return { marked: 0, resolved: 0 };
+export async function publishFollowUps(github: GitHubPort, { fixed, decided, answers }: FollowUps, headSha: string): Promise<{ marked: number; resolved: number }> {
+  const done = [
+    ...fixed.map(({ finding, reason }) => ({ finding, note: `**Fixed in ${headSha.slice(0, 7)}.** ${safeInline(reason, 300)}`, how: { fixed: headSha } })),
+    ...decided.map(({ finding, kind, author }) => ({ finding, note: `**${CLOSING[kind]}**, decided by ${safeCode(author)}.`, how: { closed: kind as Closed } })),
+    ...answers.filter((a) => a.withdrawn).map(({ finding, reason }) => ({ finding, note: `**Withdrawn after a reply.** ${safeInline(reason, 300)}`, how: { closed: "withdrawn" as const } })),
+  ];
+  const open = answers.filter((a) => !a.withdrawn);
+  if (done.length + open.length === 0) return { marked: 0, resolved: 0 };
   const [comments, threads] = await Promise.all([github.reviewComments(), github.reviewThreads().catch(() => [])]);
   let marked = 0;
   let resolved = 0;
-  for (const { finding, reason } of fixed) {
+  for (const { finding, argument, reason } of open) {
     const comment = comments.find((c) => c.id === finding.commentId);
-    const body = comment && markFixed(comment.body, `**Fixed in ${headSha.slice(0, 7)}.** ${safeInline(reason, 300)}`, headSha);
+    const body = comment && markHeard(comment.body, `**Checked again after the reply from ${safeCode(argument.author)}.** It stays open: ${safeInline(reason, 300)}`, argument.id);
+    if (body) await github.updateReviewComment(finding.commentId, body).catch(ignoreRefusal);
+  }
+  for (const { finding, note, how } of done) {
+    const comment = comments.find((c) => c.id === finding.commentId);
+    const body = comment && markDone(comment.body, note, how);
     if (!body) continue;
     try {
       // Setting the same text twice changes nothing, so this needs no reconciliation.
@@ -119,10 +139,15 @@ export async function publishFixed(github: GitHubPort, fixed: FixedFinding[], he
         resolved++;
       }
     } catch (error) {
-      if (!(error instanceof GitHubError)) throw error;
+      ignoreRefusal(error);
     }
   }
   return { marked, resolved };
+}
+
+/** A note that could not be written is tried again by the next review. */
+function ignoreRefusal(error: unknown): void {
+  if (!(error instanceof GitHubError)) throw error;
 }
 
 /** One summary comment per pull request, updated in place. */

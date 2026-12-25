@@ -2,6 +2,7 @@ import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/v4";
+import { CATEGORIES } from "../contracts.ts";
 import { configDigest } from "../config/load.ts";
 import type { Config } from "../config/schema.ts";
 import { GitRepo } from "../git/repo.ts";
@@ -31,6 +32,10 @@ export const CaseSchema = z.object({
   ),
   /** Repository conventions, as they would come from the target branch. */
   rules: z.string().default(""),
+  /** A comment from an earlier review with a reply that gives a reason, and what has to come of it. */
+  earlier: z
+    .object({ path: z.string(), line: z.int(), symbol: z.string().default(""), category: z.enum(CATEGORIES), text: z.string(), reply: z.string(), withdrawn: z.boolean() })
+    .optional(),
   scripted: z.array(z.custom<ScriptedFinding>()).default([]),
 });
 export type CaseFile = z.infer<typeof CaseSchema>;
@@ -118,6 +123,8 @@ export interface CaseResult {
   invalidReferences: number;
   published: { title: string; location: string; matched: boolean }[];
   judge: JudgeCounts;
+  /** Replies that ended in the wrong decision, or in none. */
+  wrongAnswers: number;
   costMicros: number;
   durationMs: number;
   overruns: number;
@@ -149,6 +156,7 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
       telemetry,
       signal,
       pullRequest: c.pullRequest,
+      ...earlier(c, work.head),
       features: { ...FULL_PIPELINE, ...setup.features },
     });
     const durationMs = Date.now() - telemetry.startedAt;
@@ -156,6 +164,13 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
   } finally {
     await work.dispose();
   }
+}
+
+function earlier({ earlier: e }: EvalCase, head: string): Partial<Parameters<typeof runPipeline>[0]> {
+  if (!e) return {};
+  const { reply, withdrawn: _, ...issue } = e;
+  const finding = { ...issue, side: "RIGHT" as const, fingerprint: "", commentId: 1, head };
+  return { known: [finding], open: [finding], arguments: new Map([[1, { id: 2, author: "maintainer", text: reply }]]) };
 }
 
 /** A comment within two lines of a reference defect counts as finding it. Every defect can be found once. */
@@ -201,6 +216,7 @@ function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>):
     status: result.status,
     truePositives: published.filter((p) => p.matched).length,
     falsePositives: published.filter((p) => !p.matched).length,
+    wrongAnswers: c.earlier && result.answers[0]?.withdrawn !== c.earlier.withdrawn ? 1 : 0,
     judge: scoreJudge(c, result, open),
     missed: open.map((d) => ({ severity: d.severity, note: d.note })),
     defects: c.defects.length,

@@ -154,8 +154,8 @@ export type Verdict = z.infer<typeof VerdictSchema>;
 
 export const RevalidationSchema = z.object({
   supporting_evidence_ids: z.array(z.string()),
-  reason: z.string().describe("One sentence that says what changed"),
-  status: z.enum(["fixed", "present", "unclear"]),
+  reason: z.string().describe("One sentence that says what the evidence shows"),
+  status: z.enum(["fixed", "withdrawn", "present", "unclear"]),
 });
 
 export const ReproductionSchema = z.object({

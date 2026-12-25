@@ -63,11 +63,15 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Fingerprints use the source line.** Models word the same problem differently every time. The fingerprint covers category, file, symbol and anchored line, and a similarity check covers the rest.
 
+**Another vendor judges when it can.** Models of one vendor tend to make the same mistakes and to approve of each other. With keys for two vendors, the one that does not propose is the judge, and the second opinion on critical findings comes from a third vendor or the first. The choice depends only on the configuration and on which keys exist. It is made before the review and is part of the configuration digest, so a new key starts reviews over. Giving the action a key is what allows code to go to that vendor.
+
 **One provider per role, chosen in advance.** The router sends a request to the provider that the configuration names for that role, or fails. Cross-vendor judging is a configuration choice and not a fallback.
 
 **Subscriptions run the vendor's own command.** `claude`, `codex` and `copilot` sign in by themselves. We never read, store or forward their credentials and never call an API with them. These commands are agents, so every tool they have is turned off, they start in an empty directory with a minimal environment, and a reply that used a tool anyway is thrown away. They are slower and add their own instructions to each prompt.
 
 **A fix needs evidence too.** An earlier finding is only checked again if the code it depends on changed, and it only counts as fixed when the judge cites the code that shows it. Any doubt leaves the comment open. A thread that a person resolved is never touched. A fixed finding that comes back is reported again.
+
+**A person decides, a reason is checked.** "Won't fix" and "false positive" are recognised by fixed patterns at the start of a reply and take effect without a model, just like resolving the thread. Every other reply that gives a reason goes to the judge as untrusted text, together with the code and its callers. Only an answer that cites code can withdraw a finding, so a confident reply alone changes nothing. The answer is written into our own comment and each reply is weighed once. A closed finding still counts as reported, so it does not come back.
 
 **Type checking without a build.** TypeScript is checked by the compiler's own API in a separate process, with files from git objects and a time limit. Nothing is installed, so types from packages are unknown and the rules stay silent about them. Other languages would need their build, which must not run in this job. Their linters can run elsewhere and hand over SARIF.
 
