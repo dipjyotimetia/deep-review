@@ -1,0 +1,23 @@
+src/reviewers/prompt.ts
+  s_866188f06a63d1::t_50ea34099132c5 44-45
+tests/review.test.ts
+  s_866188f06a63d1::t_5518af21d39e58 637-646
+tests/walkthrough.test.ts
+  s_866188f06a63d1::t_b344ab846dff42 167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "861b3f924ce314207ab1ab4aed4cf2d1b885be48",
+  "prompts": {},
+  "sessions": {
+    "s_866188f06a63d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5054ac66-db6d-4970-ad0b-95a2ec57b82b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
