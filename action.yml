@@ -13,10 +13,10 @@ inputs:
     description: Anthropic API key, for the provider "anthropic". Without credentials the review is skipped.
     default: ""
   openai-api-key:
-    description: OpenAI API key, for the provider "openai"
+    description: OpenAI API key, for the provider "openai". Next to another vendor's key, it lets OpenAI judge what that vendor proposes.
     default: ""
   gemini-api-key:
-    description: Gemini API key, for the provider "gemini"
+    description: Gemini API key, for the provider "gemini". Next to another vendor's key, it lets Gemini judge or give the second opinion.
     default: ""
   openai-compatible-api-key:
     description: Key for the server at models.base-url, for the provider "openai-compatible"

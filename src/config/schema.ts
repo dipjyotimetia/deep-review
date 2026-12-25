@@ -42,11 +42,15 @@ export const ConfigSchema = z.strictObject({
       "critical-ignores-limits": z.boolean().default(true),
       /** Check earlier findings again after a push, and close the ones that were fixed. */
       "resolve-fixed": z.boolean().default(true),
+      /** Act on what people with access to the repository reply to a finding. */
+      "read-replies": z.boolean().default(true),
     })
     .prefault({}),
   models: z
     .strictObject({
       provider: z.enum(PROVIDERS).default("anthropic"),
+      /** Judge with another vendor when the action has its key. A provider or model written for a role wins. */
+      "cross-vendor-judge": z.boolean().default(true),
       /** Address of the openai-compatible provider. */
       "base-url": z.string().refine(isSafeUrl, "must be an https URL without credentials, or http on localhost").optional(),
       generator: role("small", "low", 6000),

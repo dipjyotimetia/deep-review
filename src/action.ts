@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     gitToken: token,
     configPath: env("DEEP_REVIEW_CONFIG_PATH") || ".github/ai-review.yml",
     overrides: {
+      withKey: KEYED.filter((id) => credentials.keys[id]),
       ...(env("DEEP_REVIEW_PROFILE") ? { profile: env("DEEP_REVIEW_PROFILE") } : {}),
       ...(env("DEEP_REVIEW_PROVIDER") ? { provider: env("DEEP_REVIEW_PROVIDER") } : {}),
       ...(maxCost ? { maxCostUsd: Number(maxCost) } : {}),

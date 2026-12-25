@@ -13,7 +13,7 @@ Instead of `base/` and `head/`, `case.json` can name a public repository and two
 
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
-`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions.
+`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `earlier` holds a comment from an earlier review with a reply, and whether that reply should make the reviewer take it back.
 
 ## Public benchmarks
 

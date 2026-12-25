@@ -5677,6 +5677,7 @@ class GitHubError extends Error {
 // src/github/client.ts
 var READ_ATTEMPTS = 3;
 var TIMEOUT_MS = 20000;
+var INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 class GitHubClient {
   number;
@@ -5751,8 +5752,16 @@ class GitHubClient {
     const out = [];
     for (let page = 1;; page++) {
       const { data } = await this.read((request) => fetchPage(page, request));
-      for (const c of data)
-        out.push({ id: c.id, author: c.user?.login ?? "", body: c.body ?? "", reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 } });
+      for (const c of data) {
+        out.push({
+          id: c.id,
+          author: c.user?.login ?? "",
+          body: c.body ?? "",
+          reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 },
+          ...c.in_reply_to_id === undefined ? {} : { replyTo: c.in_reply_to_id },
+          trusted: c.user?.type === "User" && INSIDERS.has(c.author_association ?? "")
+        });
+      }
       if (data.length < 100)
         return out;
     }
@@ -12128,8 +12137,8 @@ var VerdictSchema = object({
 });
 var RevalidationSchema = object({
   supporting_evidence_ids: array(string2()),
-  reason: string2().describe("One sentence that says what changed"),
-  status: _enum(["fixed", "present", "unclear"])
+  reason: string2().describe("One sentence that says what the evidence shows"),
+  status: _enum(["fixed", "withdrawn", "present", "unclear"])
 });
 var ReproductionSchema = object({
   possible: boolean2(),
@@ -12141,6 +12150,7 @@ var RerankSchema = object({
 });
 
 // src/github/metadata.ts
+var CLOSED = ["wont-fix", "rejected", "withdrawn"];
 var FindingMark = object({
   fp: string2().regex(/^[0-9a-f]{32}$/),
   path: string2(),
@@ -12151,6 +12161,8 @@ var FindingMark = object({
   text: string2(),
   head: string2().regex(/^[0-9a-f]{40,64}$/).optional(),
   fixed: string2().optional(),
+  closed: _enum(CLOSED).optional(),
+  heard: number2().optional(),
   reproduced: boolean2().optional()
 });
 var SummaryMark = object({
@@ -12186,7 +12198,7 @@ var findingMark = (f, head) => encode2("finding", {
   head
 });
 var FINDING_MARK = /<!-- deep-review:finding:v1 [A-Za-z0-9_-]+ -->\s*$/;
-function markFixed(body, note, commit) {
+function markDone(body, note, how) {
   const mark = decode2("finding", FindingMark, body);
   if (!mark)
     return null;
@@ -12198,7 +12210,17 @@ ${body.replace(FINDING_MARK, "").trim()}
 
 </details>
 
-${encode2("finding", { ...mark, fixed: commit })}`;
+${encode2("finding", { ...mark, ...how })}`;
+}
+function markHeard(body, note, reply) {
+  const mark = decode2("finding", FindingMark, body);
+  if (!mark || (mark.heard ?? 0) >= reply)
+    return null;
+  return `${body.replace(FINDING_MARK, "").trim()}
+
+${note}
+
+${encode2("finding", { ...mark, heard: reply })}`;
 }
 function markReproduced(body, note) {
   const mark = decode2("finding", FindingMark, body);
@@ -12221,15 +12243,20 @@ function knownFindings(comments, bot) {
   }
   return out;
 }
-function feedbackOn(comments, bot, settled) {
-  const out = { reported: 0, fixed: 0, resolved: 0, up: 0, down: 0 };
+function feedbackOn(comments, bot, settled, replies) {
+  const out = { reported: 0, fixed: 0, resolved: 0, wontFix: 0, rejected: 0, withdrawn: 0, up: 0, down: 0 };
   for (const c of comments) {
     const mark = c.author === bot ? decode2("finding", FindingMark, c.body) : null;
     if (!mark)
       continue;
     out.reported++;
+    const closed = mark.closed ?? replies.get(c.id)?.decision?.kind;
     if (mark.fixed)
       out.fixed++;
+    else if (closed === "wont-fix")
+      out.wontFix++;
+    else if (closed)
+      out[closed]++;
     else if (settled.has(c.id))
       out.resolved++;
     out.up += c.reactions?.up ?? 0;

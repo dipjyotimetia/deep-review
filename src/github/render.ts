@@ -53,6 +53,7 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
     }
     if (findings.alreadyReported > 0) lines.push(`${findings.alreadyReported} finding(s) already have a comment from an earlier review.`, "");
     if (findings.fixed > 0) lines.push(`${findings.fixed} earlier finding(s) fixed since they were reported.`, "");
+    if (findings.closedByReply > 0) lines.push(`${findings.closedByReply} earlier finding(s) closed after a reply.`, "");
     if (findings.overflow > 0) {
       const count = `${findings.overflow} more verified finding(s) went over the comment limit.`;
       if (overflow.length === 0) lines.push(count, "");

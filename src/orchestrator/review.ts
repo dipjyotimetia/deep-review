@@ -5,8 +5,9 @@ import { estimateTokens } from "../evidence/store.ts";
 import { GitRepo } from "../git/repo.ts";
 import { feedbackOn, knownFindings, previousSummary, type SummaryState } from "../github/metadata.ts";
 import type { GitHubPort, PullRequest } from "../github/port.ts";
-import { isCurrent, publishFindings, publishFixed, publishSummary, type PublicationResult } from "../github/publisher.ts";
+import { isCurrent, publishFindings, publishFollowUps, publishSummary, type FollowUps, type PublicationResult } from "../github/publisher.ts";
 import { renderSummary } from "../github/render.ts";
+import { responses, type Argument, type Response } from "../github/replies.ts";
 import type { ModelProvider } from "../models/provider.ts";
 import { sha256 } from "../security/hash.ts";
 import { revealInvisible } from "../security/text.ts";
@@ -120,7 +121,17 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     const known = knownFindings(comments, bot);
     // Resolved by a person. That is their decision, so it is neither checked nor posted again.
     const settled = new Set(known.length === 0 ? [] : (await github.reviewThreads().catch(() => [])).filter((t) => t.resolved).map((t) => t.commentId));
-    const feedback = feedbackOn(comments, bot, settled);
+    const replies = config.review["read-replies"] ? responses(comments, known) : new Map<number, Response>();
+    const feedback = feedbackOn(comments, bot, settled, replies);
+    const decided: FollowUps["decided"] = [];
+    const weigh = new Map<number, Argument>();
+    const open = known.filter((k) => {
+      if (settled.has(k.commentId) || k.closed) return false;
+      const { decision, argument } = replies.get(k.commentId) ?? {};
+      if (argument) weigh.set(k.commentId, argument);
+      if (decision) decided.push({ finding: k, ...decision });
+      return !decision;
+    });
 
     telemetry.log("info", "review started", { pullRequest: pr.number, head: pr.headSha, mergeBase: mergeBaseSha, incremental: since !== null });
     const result = await telemetry.span("review.run", async () =>
@@ -135,7 +146,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
         pullRequest: { title: pr.title, body: pr.body },
         since,
         known,
-        open: known.filter((k) => !settled.has(k.commentId)),
+        open,
+        arguments: weigh,
         linters: options.linters ?? [],
         ...(options.retryBackoffMs === undefined ? {} : { retryBackoffMs: options.retryBackoffMs }),
       }),
@@ -151,8 +163,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       if (options.dryRun) return { posted: result.publish, alreadyThere: [], unattached: [] };
       if (!(await isCurrent(github, snapshot, pr.baseRef))) return "stale";
       const outcome = await publishFindings(github, snapshot, result.publish, evidenceView(result.records), bot, options.retryBackoffMs);
-      const { marked, resolved } = await publishFixed(github, result.fixed, snapshot.headSha);
-      if (marked > 0) telemetry.log("info", "earlier findings fixed", { marked, resolved });
+      const { marked, resolved } = await publishFollowUps(github, { fixed: result.fixed, decided, answers: result.answers }, snapshot.headSha);
+      if (marked > 0) telemetry.log("info", "earlier findings closed", { marked, resolved });
       return outcome;
     });
     if (publication === "stale") {
@@ -160,7 +172,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       return { report, summary: renderSummary(report, null), sarif: null, plan: null };
     }
 
-    const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result, feedback);
+    const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result, feedback, decided.length + result.answers.filter((a) => a.withdrawn).length);
     const unposted = publication.unattached.length + result.overflow.length;
     const summary = renderSummary(
       report,

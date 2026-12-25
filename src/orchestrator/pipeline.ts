@@ -29,7 +29,8 @@ import { cluster, sameIssue, type Issue } from "../ranking/dedupe.ts";
 import { semanticRerank } from "../ranking/rerank.ts";
 import { linterFindings, type LinterResult } from "../report/sarif-import.ts";
 import type { KnownFinding } from "../github/metadata.ts";
-import { findFixed, type FixedFinding } from "./revalidate.ts";
+import type { Argument } from "../github/replies.ts";
+import { recheck, type Answer, type FixedFinding, type Rechecks } from "./revalidate.ts";
 import type { Plan } from "../reproduce/contracts.ts";
 import { writeTests } from "../reproduce/plan.ts";
 import { Retriever, type EvidenceBundle } from "../retrieval/retriever.ts";
@@ -71,6 +72,8 @@ export interface PipelineInput {
   known?: KnownFinding[];
   /** Those of them that nobody has resolved yet. They are checked again. */
   open?: KnownFinding[];
+  /** Replies to them that give a reason, by comment. */
+  arguments?: ReadonlyMap<number, Argument>;
   /** Results of linters that ran elsewhere. */
   linters?: LinterResult[];
   features?: Features;
@@ -95,6 +98,8 @@ export interface PipelineResult {
   publish: ApprovedFinding[];
   overflow: ApprovedFinding[];
   fixed: FixedFinding[];
+  /** What the replies came to. */
+  answers: Answer[];
   /** Tests that could show published findings. */
   tests: Plan["tests"];
   records: FindingRecord[];
@@ -244,10 +249,14 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   });
 
   // --- Earlier findings ---------------------------------------------------
-  const fixed: FixedFinding[] = [];
-  if (input.open?.length && config.review["resolve-fixed"]) {
+  const rechecks: Rechecks = { fixed: [], answers: [] };
+  const replies = input.arguments ?? new Map<number, Argument>();
+  const again = (input.open ?? []).filter((f) => config.review["resolve-fixed"] || replies.has(f.commentId));
+  // The number of checks is limited, and somebody is waiting for an answer to these.
+  again.sort((a, b) => Number(replies.has(b.commentId)) - Number(replies.has(a.commentId)));
+  if (again.length > 0) {
     try {
-      await telemetry.span("findings.revalidate", () => findFixed(input.open!, { repo, headSha: snapshot.headSha, gateway, config, excluded: excludes(config) }, fixed));
+      await telemetry.span("findings.revalidate", () => recheck(again, { repo, headSha: snapshot.headSha, gateway, config, excluded: excludes(config), arguments: replies }, rechecks));
     } catch (error) {
       // They stay open, which is what the comment already says.
       telemetry.log("info", "earlier findings were not checked again", { reason: interruption(error, signal) });
@@ -313,7 +322,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     statusReasons: [...partial],
     publish,
     overflow,
-    fixed,
+    ...rechecks,
     tests,
     records,
     coverage,

@@ -7,7 +7,9 @@ import { RevalidationSchema, VerdictSchema } from "../src/contracts.ts";
 import { ProviderError, type ModelProvider } from "../src/models/provider.ts";
 import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/review.ts";
 import { Telemetry } from "../src/telemetry/telemetry.ts";
-import { previousSummary, summaryMark } from "../src/github/metadata.ts";
+import { GitHubClient } from "../src/github/client.ts";
+import { responses } from "../src/github/replies.ts";
+import { previousSummary, summaryMark, type KnownFinding } from "../src/github/metadata.ts";
 import { FakeGitHub, TestRepo, type Files } from "./helpers.ts";
 
 const BASE = `export function total(price: number, discount: number): number {
@@ -169,6 +171,105 @@ describe("earlier findings", () => {
     await push(s, { "src/total.ts": BASE });
     expect(s.github.inline[0]!.body).not.toContain("Fixed in");
   });
+});
+
+describe("replies", () => {
+  const OTHER = { "src/other.ts": "export const other = 1;\n" };
+  const after = async (reply: [string, boolean?], findings = [BUG], files: Files = OTHER, config = "") => {
+    const s = await setup({ "src/total.ts": HEAD }, config ? { ".github/ai-review.yml": config } : {}, findings);
+    await s.run();
+    s.github.reply(1, ...reply);
+    s.provider.requests.length = 0;
+    s.github.pr.headSha = await s.repo.commit(files);
+    const { report } = await s.run();
+    return { ...s, report, asked: s.provider.requests.filter((r) => r.task === "revalidate") };
+  };
+
+  test("a decision closes the finding for good, without asking a model", async () => {
+    const s = await after(["Won't fix, this module goes away next month."]);
+    expect(s.asked).toHaveLength(0);
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*Won't fix\*\*, decided by `dana`\./);
+    expect(s.github.resolved).toEqual(["T1"]);
+    expect(s.report.findings).toMatchObject({ closedByReply: 1, fixed: 0 });
+    expect(s.report.feedback).toMatchObject({ wontFix: 1, resolved: 0 });
+    // Even when the code around it changes, and GitHub does not say that the thread is resolved.
+    s.github.resolved = [];
+    s.github.pr.headSha = await s.repo.commit({ "src/total.ts": HEAD.replace("  return price;", "  console.log(discount);\n  return price;") });
+    const again = await s.run({ force: true });
+    expect(again.report.findings).toMatchObject({ published: 0, closedByReply: 0 });
+    expect(again.report.feedback).toMatchObject({ wontFix: 1 });
+    expect(s.github.inline.filter((c) => c.replyTo === undefined)).toHaveLength(1);
+  });
+  test.each(["Won't fix", "The caller already subtracts the discount."])("people without a role in the repository decide nothing: %s", async (text) => {
+    const s = await after([text, false]);
+    expect(s.asked).toHaveLength(0);
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*High/);
+    expect(s.report.findings).toMatchObject({ closedByReply: 0 });
+  });
+  test("GitHub's answer says who may decide", async () => {
+    const by = (id: number, association: string, type = "User") => ({ id, body: "Won't fix", user: { login: "x", type }, author_association: association, in_reply_to_id: 1 });
+    const all = [by(2, "OWNER"), by(3, "MEMBER"), by(4, "COLLABORATOR"), by(5, "CONTRIBUTOR"), by(6, "NONE"), by(7, "COLLABORATOR", "Bot")];
+    const server = Bun.serve({ port: 0, fetch: () => Response.json(all) });
+    try {
+      const comments = await new GitHubClient("t", "o/r", 1, `http://localhost:${server.port}`).reviewComments();
+      expect(comments.filter((c) => c.trusted).map((c) => c.id)).toEqual([2, 3, 4]);
+      expect(comments.every((c) => c.replyTo === 1)).toBe(true);
+    } finally {
+      await server.stop(true);
+    }
+  });
+  test("a reason is checked against the code, and can take the finding back", async () => {
+    const s = await after(["The caller already subtracts the discount."], [{ ...BUG, recheck: { status: "withdrawn", reason: "checkout subtracts it first." } }]);
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]!.user).toContain("Reply from a maintainer:\nThe caller already subtracts");
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*Withdrawn after a reply\.\*\* checkout subtracts it first\./);
+    expect(s.report.findings).toMatchObject({ closedByReply: 1 });
+  });
+  test("a reason that the code does not support is answered once", async () => {
+    const s = await after(["The caller already subtracts the discount."]);
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*High/);
+    expect(s.github.inline[0]!.body).toContain("**Checked again after the reply from `dana`.** It stays open:");
+    expect(s.github.resolved).toEqual([]);
+    s.provider.requests.length = 0;
+    s.github.pr.headSha = await s.repo.commit({ "src/more.ts": "export const more = 1;\n" });
+    await s.run();
+    expect(s.provider.requests.filter((r) => r.task === "revalidate")).toHaveLength(0);
+    expect(s.github.inline[0]!.body.match(/Checked again/g)).toHaveLength(1);
+  });
+  test("a model cannot withdraw a finding that nobody argued about", async () => {
+    const s = await after(["Thanks, good catch!"], [{ ...BUG, recheck: { status: "withdrawn", reason: "no" } }], { "src/total.ts": HEAD.replace("  return price;", "  console.log(discount);\n  return price;") });
+    expect(s.asked).toHaveLength(1);
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*High/);
+  });
+  test("the callers are shown, because that is where an objection usually points", async () => {
+    const caller = { "src/checkout.ts": `import { total } from "./total";\n\nexport const pay = (p: number, d: number) => total(p - d, d);\n` };
+    const s = await after(["The caller already subtracts the discount."], [BUG], caller);
+    expect(s.asked[0]!.user).toContain("total(p - d, d)");
+  });
+  test("reading replies can be turned off", async () => {
+    const s = await after(["Won't fix"], [BUG], OTHER, "review: { read-replies: false }\n");
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*High/);
+  });
+  test.each([
+    ["Won\u2019t fix.", "wont-fix"],
+    ["> quoted finding\n\n@github-actions[bot] **wontfix**: legacy code", "wont-fix"],
+    ["We will not fix this", "wont-fix"],
+    ["Accepted risk", "wont-fix"],
+    ["False positive, see the guard above", "rejected"],
+    ["This is by design.", "rejected"],
+    ["It's not a bug", "rejected"],
+    ["Not a bug, is it?", "argument"],
+    ["This won't fix itself, so I opened a ticket", "argument"],
+    ["The caller checks for null", "argument"],
+    ["Fixed in the last commit", undefined],
+    ["Good catch, will do", undefined],
+    ["hm", undefined],
+  ])("reads %j as %s", (body, expected) => {
+    const finding = { ...finding0, commentId: 1 };
+    const got = responses([{ id: 2, author: "dana", body, replyTo: 1, trusted: true }], [finding]).get(1);
+    expect(got?.decision?.kind ?? (got?.argument ? "argument" : undefined)).toBe(expected as never);
+  });
+  const finding0: KnownFinding = { path: "a.ts", line: 1, side: "RIGHT", symbol: "", category: "correctness", text: "", fingerprint: "", commentId: 1 };
 });
 
 describe("publication failures", () => {
@@ -397,7 +498,7 @@ describe("measuring", () => {
     expect((await run()).report.feedback).toMatchObject({ reported: 0 });
     github.inline[0]!.reactions = { up: 2, down: 1 };
     github.resolved.push(`T${github.inline[0]!.id}`);
-    expect((await run({ force: true })).report.feedback).toEqual({ reported: 1, fixed: 0, resolved: 1, up: 2, down: 1 });
+    expect((await run({ force: true })).report.feedback).toEqual({ reported: 1, fixed: 0, resolved: 1, wontFix: 0, rejected: 0, withdrawn: 0, up: 2, down: 1 });
   });
   test("a new policy version starts over", async () => {
     const { repo, github, run } = await setup();
@@ -425,7 +526,7 @@ describe("evaluation cases", async () => {
   const cases = await loadCases(join(import.meta.dir, "../evals/cases"));
   test.concurrent.each(cases.map((c) => [c.id, c] as const))("%s", async (_, c) => {
     const r = await runCase(c, "full", new ScriptedProvider(c.scripted), parseConfig(null), new AbortController().signal);
-    expect(r).toMatchObject({ falsePositives: 0, missed: [], invalidReferences: 0, overruns: 0, status: "complete" });
+    expect(r).toMatchObject({ falsePositives: 0, missed: [], invalidReferences: 0, wrongAnswers: 0, overruns: 0, status: "complete" });
     expect(r.published).toHaveLength(c.defects.length);
     // They run at the same time and each starts a type checker, so a small machine needs a while.
   }, 30_000);

@@ -31,6 +31,8 @@ export interface ReviewReport {
     overflow: number;
     /** Earlier findings that this review found fixed. */
     fixed: number;
+    /** Earlier findings that this review closed because of a reply. */
+    closedByReply: number;
     bySeverity: Record<Severity, number>;
   } | null;
   /** What people did with the comments of earlier reviews of this pull request. */
@@ -49,6 +51,7 @@ export function buildReport(
   snapshot: ReviewSnapshot | null = null,
   result: PipelineResult | null = null,
   feedback: Feedback | null = null,
+  closedByReply = 0,
 ): ReviewReport {
   const durationMs = Date.now() - telemetry.startedAt;
   const costMicros = (result?.budget.spentMicros ?? 0) - telemetry.subscriptionMicros;
@@ -74,6 +77,7 @@ export function buildReport(
       published,
       overflow: result.overflow.length,
       fixed: result.fixed.length,
+      closedByReply,
       bySeverity: {
         critical: result.publish.filter((f) => f.finalSeverity === "critical").length,
         high: result.publish.filter((f) => f.finalSeverity === "high").length,
@@ -97,6 +101,9 @@ export function buildReport(
             review_comments_reported: feedback.reported,
             review_comments_fixed: feedback.fixed,
             review_comments_resolved: feedback.resolved,
+            review_comments_wont_fix: feedback.wontFix,
+            review_comments_rejected: feedback.rejected,
+            review_comments_withdrawn: feedback.withdrawn,
             review_comments_thumbs_up: feedback.up,
             review_comments_thumbs_down: feedback.down,
           }
