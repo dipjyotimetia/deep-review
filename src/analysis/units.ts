@@ -41,11 +41,20 @@ function chunks(lines: DiffLine[], position: (l: DiffLine) => number): DiffLine[
 function divide(bucket: Bucket): Bucket[] {
   const added = chunks(bucket.added, (l) => l.newLine!);
   const removed = chunks(bucket.removed, (l) => l.oldLine!);
-  return Array.from({ length: Math.max(added.length, removed.length) }, (_, i) => ({ ...bucket, added: added[i] ?? [], removed: removed[i] ?? [] }));
+  return Array.from({ length: Math.max(added.length, removed.length) }, (_, i) => ({
+    ...bucket,
+    added: added[i] ?? [],
+    removed: removed[i] ?? [],
+  }));
 }
 
 /** Groups changed lines by the definition they belong to, instead of cutting the diff at arbitrary points. */
-export async function buildUnits(file: FileDiff, repo: GitRepo, mergeBase: string, head: string): Promise<Omit<ChangeUnit, "id">[]> {
+export async function buildUnits(
+  file: FileDiff,
+  repo: GitRepo,
+  mergeBase: string,
+  head: string,
+): Promise<Omit<ChangeUnit, "id">[]> {
   const language = languageOf(file.newPath);
   const [headText, baseText] = await Promise.all([
     file.status === "deleted" ? null : repo.read(head, file.newPath),
@@ -58,7 +67,8 @@ export async function buildUnits(file: FileDiff, repo: GitRepo, mergeBase: strin
   file.hunks.forEach((hunk, hunkIndex) => {
     for (const line of hunk.lines) {
       if (line.type === "context") continue;
-      const symbol = line.type === "add" ? enclosing(headSymbols, line.newLine!) : enclosing(baseSymbols, line.oldLine!);
+      const symbol =
+        line.type === "add" ? enclosing(headSymbols, line.newLine!) : enclosing(baseSymbols, line.oldLine!);
       // File-level changes far apart are unrelated, so each hunk is its own unit.
       const key = symbol ? `s:${symbol.qualified}` : `h:${hunkIndex}`;
       let bucket = buckets.get(key);
@@ -87,7 +97,8 @@ export async function buildUnits(file: FileDiff, repo: GitRepo, mergeBase: strin
     const removedLines = bucket.removed.map((l) => l.text);
     if ([...addedLines, ...removedLines].every((l) => l.trim() === "")) continue;
     const named = bucket.head ?? bucket.base;
-    const twin = (symbols: SymbolDef[]) => (named ? (symbols.find((s) => s.qualified === named.qualified) ?? null) : null);
+    const twin = (symbols: SymbolDef[]) =>
+      named ? (symbols.find((s) => s.qualified === named.qualified) ?? null) : null;
     const headSymbol = bucket.head ?? twin(headSymbols);
     const baseSymbol = bucket.base ?? twin(baseSymbols);
     const risk = assessRisk({

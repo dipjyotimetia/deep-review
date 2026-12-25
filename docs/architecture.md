@@ -36,7 +36,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 ## Decisions
 
-**Bun and TypeScript.** The bundle in `dist/` is committed, so using the action installs nothing and runs no package scripts. CI checks that it matches the source.
+**Bun and TypeScript.** Using the action installs nothing and runs no package scripts, because the bundle in `dist/` is part of every release. It is not on `main`, where it made each change megabytes larger and could differ from the source. When a commit on `main` is tagged, the release workflow builds it, attests where it came from and moves the tag to a commit that adds it. That happens before the release is published, because after that the tag is locked. So only release tags can be used as an action, and this repository's own review builds the bundle from `main` first.
 
 **Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit. The cost is that very large repositories take longer to fetch.
 
@@ -54,13 +54,21 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Output limits include thinking.** `max-output-tokens` covers the model's reasoning too, so the defaults are higher than the JSON needs. Only used tokens are billed, but the full limit is reserved while a request runs.
 
+**More money brings more calls.** The call limit stops runaway loops, and the money is meant to be the limit that people set. When only `max-cost-usd` was raised, the calls ran out with most of the money left, and a large change stayed half reviewed. Unless `max-model-calls` is written, it now grows in proportion to the budget, up to 500. The time limit stays as it is, because it has to fit into the workflow's own.
+
+**Three sizes of model.** Most calls look for defects, and most of what they find is thrown away, so the small model does that. The strong one decides. The top one is asked last and least often, where a wrong comment or a missed one costs most. Its worst case has to fit into what discovery and judging leave, so it is only chosen from a budget of $2 on, which `balanced` and `deep` have. This is settled before the review and is part of the digest.
+
+**Budgets follow the market.** In December 2026, [GitHub Copilot](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing) reviews cost $0.25, $1.50 and $10 on average at its three levels, and typically up to $1, $5 and $25. [Greptile](https://www.greptile.com/docs/code-review-bot/billing-seats.md) charges $1, $3 or $10, [Qodo](https://www.qodo.ai/pricing/) about $1.55, and [CodeRabbit](https://docs.coderabbit.ai/management/plans) stops its base charge at $5 or $10. The limits for API keys are close to those averages, and the limits for plans are the typical maximum. They are limits, while most reviews need a fraction of them. The earlier ones, from $0.05 to $0.50, left large changes unfinished.
+
+**A plan may use more than a key.** Its usage is not billed, so a small limit only left large changes half reviewed. The larger limit needs a plan behind every role: a cross-vendor judge with an API key would otherwise turn it into a bill.
+
 **No automatic model fallback.** When a model declines a request, that part is reported as not reviewed. Switching to another model silently would change the cost and send code to a model nobody chose.
 
 **The judge reasons first and decides last.** Structured output is written in the order of the schema, so the fields for evidence and reason come before the scores, and the verdict comes last. The judge does not learn who proposed a finding or how severe they thought it was. It sees the repository's conventions, because they can show that something is intended.
 
 **Nothing verified gets lost.** Findings over the comment limit, or with a position that GitHub refuses, are listed in the summary. The next summary replaces it, so their code does not count as finished and is reviewed again.
 
-**A review can be continued.** Before 0.5, anything short of `complete` started over, and a change that was too large for the budget stayed too large. Now the summary's hidden state lists the units that are finished: every planned pass over them succeeded, every finding in them was judged, and every verified one was posted. A unit is a hash of its path, symbol and changed lines. It is reviewed again when it or something it uses changes. Other settings, another version or a rebase start over.
+**A review can be continued.** If anything short of `complete` started over, a change that is too large for the budget would stay too large. So the summary's hidden state lists the units that are finished: every planned pass over them succeeded, every finding in them was judged, and every verified one was posted. A unit is a hash of its path, symbol and changed lines. It is reviewed again when it or something it uses changes. Other settings, another version or a rebase start over.
 
 **Files that nobody reads are named.** Every changed file is either reviewed or listed in the report with a reason. Those that can carry a change nobody notices come first in the summary.
 

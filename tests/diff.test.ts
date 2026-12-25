@@ -23,7 +23,9 @@ describe("diff parser on real git output", () => {
     const head = await r.commit({ "q.sql": "a\n++ new\nb\ndiff --git a/x b/x\n" });
     const [f, ...rest] = parseDiff(await (await GitRepo.local(r.path)).diff(base, head));
     expect(rest).toEqual([]);
-    expect(f!.hunks[0]!.lines.filter((l) => l.type !== "context").map((l) => [l.type, l.oldLine, l.newLine, l.text])).toEqual([
+    expect(
+      f!.hunks[0]!.lines.filter((l) => l.type !== "context").map((l) => [l.type, l.oldLine, l.newLine, l.text]),
+    ).toEqual([
       ["del", 2, null, "-- old"],
       ["add", null, 2, "++ new"],
       ["add", null, 4, "diff --git a/x b/x"],
@@ -34,7 +36,12 @@ describe("diff parser on real git output", () => {
     const body = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
     const r = await create({ "old.ts": body, "gone.ts": "x\n", 'we"ird é.ts': "1" });
     const base = await r.git("rev-parse", "HEAD");
-    const head = await r.commit({ "old.ts": null, "new name.ts": `${body}\nmore`, "gone.ts": null, 'we"ird é.ts': "2" });
+    const head = await r.commit({
+      "old.ts": null,
+      "new name.ts": `${body}\nmore`,
+      "gone.ts": null,
+      'we"ird é.ts': "2",
+    });
     const files = parseDiff(await (await GitRepo.local(r.path)).diff(base, head));
     expect(files.map((f) => [f.status, f.oldPath, f.newPath]).sort()).toEqual([
       ["deleted", "gone.ts", "gone.ts"],
@@ -60,14 +67,18 @@ describe("git reader", () => {
     const head = await r.commit({});
     const repo = await GitRepo.local(r.path);
     expect(await repo.read(head, "a.ts")).toBe("1\n");
-    for (const path of ["link", "../../etc/passwd", "/etc/passwd", "nope"]) expect(await repo.read(head, path)).toBeNull();
+    for (const path of ["link", "../../etc/passwd", "/etc/passwd", "nope"])
+      expect(await repo.read(head, path)).toBeNull();
   });
 
   test("grep finds whole words and ignores anything that is not an identifier", async () => {
     const r = await create({ "a.ts": "foo\nfoobar\nfoo()\n" });
     const repo = await GitRepo.local(r.path);
     const head = await repo.resolve("HEAD");
-    expect(await repo.grep(head, ["foo", "--open-files-in-pager=sh"])).toEqual([{ path: "a.ts", line: 1 }, { path: "a.ts", line: 3 }]);
+    expect(await repo.grep(head, ["foo", "--open-files-in-pager=sh"])).toEqual([
+      { path: "a.ts", line: 1 },
+      { path: "a.ts", line: 3 },
+    ]);
     await expect(repo.resolve("--output=/tmp/x")).rejects.toThrow("Not a revision");
   });
 });
@@ -83,15 +94,38 @@ describe("anchors", () => {
    log(x);
  }
 `)[0]!;
-  const evidence = (revision: "base" | "head", content: string): Evidence => ({ id: "E-001", kind: "change", path: "a.ts", revision, commitSha: "", startLine: 1, endLine: 4, symbol: "f", contentHash: sha256(content), content });
+  const evidence = (revision: "base" | "head", content: string): Evidence => ({
+    id: "E-001",
+    kind: "change",
+    path: "a.ts",
+    revision,
+    commitSha: "",
+    startLine: 1,
+    endLine: 4,
+    symbol: "f",
+    contentHash: sha256(content),
+    content,
+  });
   const head = evidence("head", "function f(x) {\n  const y = x * 2;\n  log(x);\n}");
   const base = evidence("base", "function f(x) {\n  if (!x) return 0;\n  log(x);\n}");
-  const u = unit({ headExtent: { start: 1, end: 4 }, baseExtent: { start: 1, end: 4 }, newRanges: [{ start: 2, end: 2 }], oldRanges: [{ start: 2, end: 2 }] });
+  const u = unit({
+    headExtent: { start: 1, end: 4 },
+    baseExtent: { start: 1, end: 4 },
+    newRanges: [{ start: 2, end: 2 }],
+    oldRanges: [{ start: 2, end: 2 }],
+  });
   const resolve = (quote: string, e: Evidence) => resolveAnchor(quote, e, u, file, (s) => s);
 
   test("an added line goes on the right, a removed one on the left", () => {
-    expect(resolve("const y = x * 2;", head)).toMatchObject({ ok: true, remapped: false, anchor: { line: 2, side: "RIGHT" } });
-    expect(resolve("   2 - |   if (!x) return 0;", base)).toMatchObject({ ok: true, anchor: { line: 2, side: "LEFT" } });
+    expect(resolve("const y = x * 2;", head)).toMatchObject({
+      ok: true,
+      remapped: false,
+      anchor: { line: 2, side: "RIGHT" },
+    });
+    expect(resolve("   2 - |   if (!x) return 0;", base)).toMatchObject({
+      ok: true,
+      anchor: { line: 2, side: "LEFT" },
+    });
   });
   test("an unchanged line moves to the change once, an invented one is refused", () => {
     expect(resolve("log(x);", head)).toMatchObject({ ok: true, remapped: true, anchor: { line: 2 } });

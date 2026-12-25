@@ -12,7 +12,13 @@ export type AnchorResult = { ok: true; anchor: Anchor; remapped: boolean } | { o
  * The model supplies text, never a line number. The text has to be in the evidence it
  * cites, and the position comes from our own diff.
  */
-export function resolveAnchor(quote: string, evidence: Evidence, unit: ChangeUnit, file: FileDiff, display: (s: string) => string): AnchorResult {
+export function resolveAnchor(
+  quote: string,
+  evidence: Evidence,
+  unit: ChangeUnit,
+  file: FileDiff,
+  display: (s: string) => string,
+): AnchorResult {
   // Models sometimes copy the "  12 + | " gutter that evidence is shown with.
   const wanted = normalize((quote.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*\d+ [ +-] \| ?/, ""));
   if (wanted.length < 2) return { ok: false, reason: "anchor quote is empty" };
@@ -29,18 +35,26 @@ export function resolveAnchor(quote: string, evidence: Evidence, unit: ChangeUni
 
   const changed = changedLines(file, side);
   const exact = matches.find((m) => changed.has(m.line));
-  if (exact) return { ok: true, remapped: false, anchor: { path: file.newPath, line: exact.line, side, text: exact.text } };
+  if (exact)
+    return { ok: true, remapped: false, anchor: { path: file.newPath, line: exact.line, side, text: exact.text } };
 
   // The quoted line is real but unchanged. Move once to the closest changed line of the same definition.
   const from = matches[0]!.line;
   const ranges = side === "RIGHT" ? unit.newRanges : unit.oldRanges;
-  const extent = (side === "RIGHT" ? unit.headExtent : unit.baseExtent) ?? { start: evidence.startLine, end: evidence.endLine };
+  const extent = (side === "RIGHT" ? unit.headExtent : unit.baseExtent) ?? {
+    start: evidence.startLine,
+    end: evidence.endLine,
+  };
   if (!within(from, extent)) return { ok: false, reason: "anchor line is not part of this change" };
   const nearest = [...changed.values()]
     .filter((l) => ranges.some((r) => within(lineOn(l, side), r)) && l.text.trim() !== "")
     .sort((a, b) => Math.abs(lineOn(a, side) - from) - Math.abs(lineOn(b, side) - from))[0];
   if (!nearest) return { ok: false, reason: "no changed line to attach the comment to" };
-  return { ok: true, remapped: true, anchor: { path: file.newPath, line: lineOn(nearest, side), side, text: nearest.text } };
+  return {
+    ok: true,
+    remapped: true,
+    anchor: { path: file.newPath, line: lineOn(nearest, side), side, text: nearest.text },
+  };
 }
 
 const lineOn = (l: DiffLine, side: Side): number => (side === "RIGHT" ? l.newLine : l.oldLine)!;

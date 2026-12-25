@@ -4,7 +4,7 @@ import type { Telemetry } from "../telemetry/telemetry.ts";
 import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
 import { safeCode, safeInline } from "../security/text.ts";
 import { ARTIFACT_NAME } from "../walkthrough/render.ts";
-import { knownFindings, markDone, markHeard, previousSummary, type Closed, type KnownFinding } from "./metadata.ts";
+import { knownFindings, markDone, markHeard, previousSummary, type KnownFinding } from "./metadata.ts";
 import { GitHubError, type GitHubPort } from "./port.ts";
 import { renderFinding } from "./render.ts";
 import type { Decision } from "./replies.ts";
@@ -33,11 +33,14 @@ export async function isCurrent(github: GitHubPort, snapshot: ReviewSnapshot, ba
   const now = await github.pullRequest();
   if (now.state !== "open" || now.headSha !== snapshot.headSha || now.baseRef !== baseRef) return false;
   // The target branch may move on. It only matters if that changes what the pull request is compared with.
-  return now.baseSha === snapshot.baseSha || (await github.mergeBase(now.baseSha, now.headSha)) === snapshot.mergeBaseSha;
+  return (
+    now.baseSha === snapshot.baseSha || (await github.mergeBase(now.baseSha, now.headSha)) === snapshot.mergeBaseSha
+  );
 }
 
 /** What is a duplicate was decided before, with the code at hand. This only asks whether this very comment has arrived. */
-const isKnown = (f: ApprovedFinding, known: KnownFinding[]): boolean => known.some((k) => k.fingerprint === f.fingerprint);
+const isKnown = (f: ApprovedFinding, known: KnownFinding[]): boolean =>
+  known.some((k) => k.fingerprint === f.fingerprint);
 
 /**
  * GitHub is the record of what was published. Before every attempt, including the one after a
@@ -78,7 +81,12 @@ export async function publishFindings(
       await github.createReview(
         snapshot.headSha,
         `Deep Review: ${batch.length} verified finding${batch.length === 1 ? "" : "s"}.`,
-        batch.map((f) => ({ path: f.anchor.path, line: f.anchor.line, side: f.anchor.side, body: renderFinding(f, evidence, snapshot.headSha) })),
+        batch.map((f) => ({
+          path: f.anchor.path,
+          line: f.anchor.line,
+          side: f.anchor.side,
+          body: renderFinding(f, evidence, snapshot.headSha),
+        })),
       );
       posted.push(...batch);
       lost = 0;
@@ -109,11 +117,29 @@ export async function publishFindings(
  * Notes what became of a finding in the comment itself, then resolves the thread. GitHub only lets a workflow
  * token resolve threads when it also has `contents: write`, so without that the note is all there is.
  */
-export async function publishFollowUps(github: GitHubPort, { fixed, decided, answers }: FollowUps, headSha: string): Promise<{ marked: number; resolved: number }> {
+export async function publishFollowUps(
+  github: GitHubPort,
+  { fixed, decided, answers }: FollowUps,
+  headSha: string,
+): Promise<{ marked: number; resolved: number }> {
   const done = [
-    ...fixed.map(({ finding, reason }) => ({ finding, note: `**Fixed in ${headSha.slice(0, 7)}.** ${safeInline(reason, 300)}`, how: { fixed: headSha } })),
-    ...decided.map(({ finding, kind, author }) => ({ finding, note: `**${CLOSING[kind]}**, decided by ${safeCode(author)}.`, how: { closed: kind as Closed } })),
-    ...answers.filter((a) => a.withdrawn).map(({ finding, reason }) => ({ finding, note: `**Withdrawn after a reply.** ${safeInline(reason, 300)}`, how: { closed: "withdrawn" as const } })),
+    ...fixed.map(({ finding, reason }) => ({
+      finding,
+      note: `**Fixed in ${headSha.slice(0, 7)}.** ${safeInline(reason, 300)}`,
+      how: { fixed: headSha },
+    })),
+    ...decided.map(({ finding, kind, author }) => ({
+      finding,
+      note: `**${CLOSING[kind]}**, decided by ${safeCode(author)}.`,
+      how: { closed: kind },
+    })),
+    ...answers
+      .filter((a) => a.withdrawn)
+      .map(({ finding, reason }) => ({
+        finding,
+        note: `**Withdrawn after a reply.** ${safeInline(reason, 300)}`,
+        how: { closed: "withdrawn" as const },
+      })),
   ];
   const open = answers.filter((a) => !a.withdrawn);
   if (done.length + open.length === 0) return { marked: 0, resolved: 0 };
@@ -122,7 +148,13 @@ export async function publishFollowUps(github: GitHubPort, { fixed, decided, ans
   let resolved = 0;
   for (const { finding, argument, reason } of open) {
     const comment = comments.find((c) => c.id === finding.commentId);
-    const body = comment && markHeard(comment.body, `**Checked again after the reply from ${safeCode(argument.author)}.** It stays open: ${safeInline(reason, 300)}`, argument.id);
+    const body =
+      comment &&
+      markHeard(
+        comment.body,
+        `**Checked again after the reply from ${safeCode(argument.author)}.** It stays open: ${safeInline(reason, 300)}`,
+        argument.id,
+      );
     if (body) await github.updateReviewComment(finding.commentId, body).catch(ignoreRefusal);
   }
   for (const { finding, note, how } of done) {
@@ -154,7 +186,12 @@ function ignoreRefusal(error: unknown): void {
  * Returns the artifact's number, or null when GitHub did not take it. GitHub Enterprise Server does not have
  * artifacts, and a preview can change, so the review does not depend on it.
  */
-export async function publishWalkthrough(github: GitHubPort, body: string, headSha: string, telemetry: Telemetry): Promise<number | null> {
+export async function publishWalkthrough(
+  github: GitHubPort,
+  body: string,
+  headSha: string,
+  telemetry: Telemetry,
+): Promise<number | null> {
   try {
     // Sending it again only adds a version, so there is nothing to reconcile after a timeout.
     return await github.putArtifact(ARTIFACT_NAME, body, headSha);

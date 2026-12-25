@@ -19,7 +19,10 @@ interface Pack {
   applies: (unit: ChangeUnit, code: string) => boolean;
 }
 
-const language = (...ids: string[]) => (u: ChangeUnit) => ids.includes(u.language);
+const language =
+  (...ids: string[]) =>
+  (u: ChangeUnit) =>
+    ids.includes(u.language);
 const mentions = (pattern: RegExp) => (_: ChangeUnit, code: string) => pattern.test(code);
 
 /** Domain knowledge is added to a pass when the change calls for it. It is not one more agent on every PR. */
@@ -30,11 +33,23 @@ const PACKS: Pack[] = [
   { name: "Rust", text: rust, applies: language("rust") },
   { name: "Terraform", text: terraform, applies: language("terraform") },
   { name: "GitHub Actions", text: githubActions, applies: (u) => /^\.github\/(workflows|actions)\//.test(u.path) },
-  { name: "Temporal", text: temporal, applies: mentions(/\bworkflow\.\w+\(|proxyActivities|temporalio|go\.temporal\.io/) },
+  {
+    name: "Temporal",
+    text: temporal,
+    applies: mentions(/\bworkflow\.\w+\(|proxyActivities|temporalio|go\.temporal\.io/),
+  },
   { name: "Kafka", text: kafka, applies: mentions(/kafka|CommitMessages|commitSync|ConsumerRecord/i) },
   { name: "gRPC", text: grpc, applies: (u, code) => u.language === "protobuf" || /\bgrpc\b/i.test(code) },
-  { name: "PostgreSQL", text: postgres, applies: (u, code) => u.language === "sql" || /pgx|psycopg|database\/sql|postgres/i.test(code) },
-  { name: "Kubernetes", text: kubernetes, applies: (u, code) => u.language === "yaml" && /\b(apiVersion|containers|kind):/.test(code) },
+  {
+    name: "PostgreSQL",
+    text: postgres,
+    applies: (u, code) => u.language === "sql" || /pgx|psycopg|database\/sql|postgres/i.test(code),
+  },
+  {
+    name: "Kubernetes",
+    text: kubernetes,
+    applies: (u, code) => u.language === "yaml" && /\b(apiVersion|containers|kind):/.test(code),
+  },
   { name: "OpenTelemetry", text: opentelemetry, applies: mentions(/opentelemetry|\btracer\.\w+|otel\./i) },
   { name: "Cloud Run", text: cloudRun, applies: mentions(/cloud_run|run\.googleapis\.com|K_SERVICE/) },
 ];
@@ -49,9 +64,11 @@ export const LENSES: Record<Category, string> = {
   concurrency: "Concurrency: races, deadlocks, lost atomicity, shared state without synchronisation.",
   reliability: "Reliability: missing timeouts, unsafe retries, duplicate execution, leaked resources, lost errors.",
   "data-integrity": "Data integrity: transactions, migrations, partial writes, inconsistent or corrupted state.",
-  "api-compatibility": "API compatibility: contract, serialisation and schema changes that break existing callers or stored data.",
+  "api-compatibility":
+    "API compatibility: contract, serialisation and schema changes that break existing callers or stored data.",
   performance: "Performance: only regressions the evidence demonstrates, such as a query per item or unbounded growth.",
-  "test-regressions": "Tests: assertions that were weakened or removed so that a specific behaviour is no longer checked.",
+  "test-regressions":
+    "Tests: assertions that were weakened or removed so that a specific behaviour is no longer checked.",
   style: "Style: only violations of a convention the repository states.",
   documentation: "Documentation: only statements that the change makes false.",
 };

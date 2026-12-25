@@ -83,13 +83,15 @@ function content({ user, sharedPrefix = 0 }: ModelRequest<unknown>) {
 
 function toProviderError(error: unknown): ProviderError {
   if (error instanceof Anthropic.APIUserAbortError) return new ProviderError("Request cancelled", "ambiguous", false);
-  if (error instanceof Anthropic.APIConnectionTimeoutError) return new ProviderError("Request timed out", "ambiguous", true);
+  if (error instanceof Anthropic.APIConnectionTimeoutError)
+    return new ProviderError("Request timed out", "ambiguous", true);
   if (error instanceof Anthropic.APIConnectionError) return new ProviderError("Connection lost", "ambiguous", true);
   if (error instanceof Anthropic.RateLimitError) {
     const seconds = Number(error.headers?.get("retry-after"));
     return new ProviderError("Rate limited", "unbilled", true, seconds > 0 ? seconds * 1000 : null);
   }
-  if (error instanceof Anthropic.AuthenticationError) return new ProviderError("The API key was rejected", "unbilled", false);
+  if (error instanceof Anthropic.AuthenticationError)
+    return new ProviderError("The API key was rejected", "unbilled", false);
   if (error instanceof Anthropic.APIError && typeof error.status === "number") {
     // Error bodies can quote the request, so only the status and type are kept.
     const message = `Provider error ${error.status}${error.type ? ` (${error.type})` : ""}`;

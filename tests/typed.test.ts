@@ -16,7 +16,16 @@ async function matches(head: Files, base: Files = {}): Promise<string[]> {
   const signal = new AbortController().signal;
   const telemetry = new Telemetry("error");
   const result = await runPipeline({
-    snapshot: { repositoryId: 0, repository: "t", pullRequest: 0, baseSha, headSha, mergeBaseSha: baseSha, configDigest: "", policyVersion: "" },
+    snapshot: {
+      repositoryId: 0,
+      repository: "t",
+      pullRequest: 0,
+      baseSha,
+      headSha,
+      mergeBaseSha: baseSha,
+      configDigest: "",
+      policyVersion: "",
+    },
     repo: await GitRepo.local(repo.path, signal),
     config: parseConfig(null),
     rulesText: "",
@@ -25,8 +34,11 @@ async function matches(head: Files, base: Files = {}): Promise<string[]> {
     signal,
     pullRequest: { title: "", body: "" },
   });
-  expect(telemetry.counters.review_type_analysis_failures_total).toBeUndefined();
-  return result.records.filter((r) => r.origin.startsWith("typescript/")).map((r) => `${r.origin.slice(11)} ${r.path}:${r.line}`).sort();
+  expect(telemetry.counters["review_type_analysis_failures_total"]).toBeUndefined();
+  return result.records
+    .filter((r) => r.origin.startsWith("typescript/"))
+    .map((r) => `${r.origin.slice(11)} ${r.path}:${r.line}`)
+    .sort();
 }
 
 const STORE = `export async function save(id: string): Promise<boolean> {
@@ -54,8 +66,17 @@ export async function run(ids: string[], state: State) {
 }
 `;
   expect(
-    await matches({ "app/store.ts": STORE, "app/main.ts": main, "tsconfig.json": `{ // comment\n "compilerOptions": { "strict": true, "paths": { "@/*": ["./app/*"] } } }` }),
-  ).toEqual(["async-foreach app/main.ts:9", "floating-promise app/main.ts:5", "missing-case app/main.ts:10", "promise-condition app/main.ts:6"]);
+    await matches({
+      "app/store.ts": STORE,
+      "app/main.ts": main,
+      "tsconfig.json": `{ // comment\n "compilerOptions": { "strict": true, "paths": { "@/*": ["./app/*"] } } }`,
+    }),
+  ).toEqual([
+    "async-foreach app/main.ts:9",
+    "floating-promise app/main.ts:5",
+    "missing-case app/main.ts:10",
+    "promise-condition app/main.ts:6",
+  ]);
 });
 
 test("handled, awaited and optional promises are fine", async () => {
@@ -82,7 +103,9 @@ export async function run(state: State, pending?: Promise<boolean>) {
 
 test("only changed lines are reported", async () => {
   const old = `import { save } from "./store";\nexport function run() {\n  save("a");\n  return 1;\n}\n`;
-  expect(await matches({ "main.ts": old.replace("return 1", "return 2") }, { "store.ts": STORE, "main.ts": old })).toEqual([]);
+  expect(
+    await matches({ "main.ts": old.replace("return 1", "return 2") }, { "store.ts": STORE, "main.ts": old }),
+  ).toEqual([]);
 });
 
 test("a type that is expensive to check does not hold up the review", async () => {

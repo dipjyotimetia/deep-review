@@ -3,7 +3,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../src/evals/harness.ts";
 import type { ApprovedFinding, ChangeUnit, Verdict } from "../src/contracts.ts";
-import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest, type ReviewThread } from "../src/github/port.ts";
+import {
+  GitHubError,
+  type Comment,
+  type GitHubPort,
+  type InlineComment,
+  type PullRequest,
+  type ReviewThread,
+} from "../src/github/port.ts";
 import type { ModelProvider } from "../src/models/provider.ts";
 import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/review.ts";
 import { Telemetry } from "../src/telemetry/telemetry.ts";
@@ -66,11 +73,15 @@ export class FakeGitHub implements GitHubPort {
   reviewComments = async () => [...this.inline];
   /** Comments on other pull requests. */
   elsewhere: Comment[] = [];
-  recentReviewComments = async () => [...this.elsewhere, ...this.inline.map((c) => ({ ...c, pullRequest: this.pr.number }))];
+  recentReviewComments = async () => [
+    ...this.elsewhere,
+    ...this.inline.map((c) => ({ ...c, pullRequest: this.pr.number })),
+  ];
   issueComments = async () => [...this.comments];
   async createReview(_sha: string, _body: string, comments: InlineComment[]) {
     const failure = this.failures.shift();
-    if (failure === "invalid" || (this.badLine && comments.some(this.badLine))) throw new GitHubError("unprocessable", "rejected", 422);
+    if (failure === "invalid" || (this.badLine && comments.some(this.badLine)))
+      throw new GitHubError("unprocessable", "rejected", 422);
     if (failure === "down") throw new GitHubError("bad gateway", "ambiguous", 502);
     this.reviews++;
     for (const c of comments) this.inline.push({ ...c, id: this.nextId++, author: BOT });
@@ -88,7 +99,9 @@ export class FakeGitHub implements GitHubPort {
     this.inline.find((c) => c.id === id)!.body = body;
   }
   async reviewThreads(): Promise<ReviewThread[]> {
-    return this.inline.filter((c) => c.replyTo === undefined).map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
+    return this.inline
+      .filter((c) => c.replyTo === undefined)
+      .map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
   }
   async resolveThread(id: string) {
     if (!this.mayResolve) throw new GitHubError("forbidden", "rejected", null);
@@ -112,7 +125,20 @@ export async function openPullRequest(repo: TestRepo, head: Files, provider: Mod
   await repo.git("checkout", "-q", "-b", "feature");
   const headSha = await repo.commit(head);
   const github = new FakeGitHub(
-    { number: 7, title, body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [], isPublic: false },
+    {
+      number: 7,
+      title,
+      body: "",
+      state: "open",
+      draft: false,
+      baseRef: "main",
+      baseSha,
+      headSha,
+      baseRepoId: 1,
+      headRepoId: 1,
+      labels: [],
+      isPublic: false,
+    },
     (a, b) => repo.git("merge-base", a, b),
   );
   const run = (over: Partial<ReviewOptions> = {}) =>

@@ -9,7 +9,7 @@ import type { TypedMatch, WorkerReply, WorkerRequest } from "./typed.ts";
  * which come from git objects. Packages are not installed, so whatever they export has the type `any`, and the
  * rules stay silent about it.
  */
-const LIBS: Record<string, string> = await libs();
+const LIBS: Record<string, string> = libs();
 const LIB_DIR = "/lib";
 const ROOT = "/repo/";
 const MAX_FILES = 500;
@@ -59,7 +59,9 @@ async function check({ targets, paths, configs }: Extract<WorkerRequest, { type:
       for (const path of wanted) {
         const info = ts.preProcessFile(texts.get(path) ?? "", true, true);
         for (const { fileName } of [...info.importedFiles, ...info.referencedFiles]) {
-          const found = local(ts.resolveModuleName(fileName, ROOT + path, options, host).resolvedModule?.resolvedFileName ?? "");
+          const found = local(
+            ts.resolveModuleName(fileName, ROOT + path, options, host).resolvedModule?.resolvedFileName ?? "",
+          );
           if (!found || seen.has(found) || seen.size >= MAX_FILES) continue;
           seen.add(found);
           next.push(found);
@@ -95,13 +97,30 @@ async function check({ targets, paths, configs }: Extract<WorkerRequest, { type:
 }
 
 function readOptions(config: string, host: Pick<ts.ParseConfigHost, "fileExists" | "readFile">): ts.CompilerOptions {
-  let options: ts.CompilerOptions = { strict: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
+  let options: ts.CompilerOptions = {
+    strict: true,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+  };
   if (config) {
-    const { config: json } = ts.parseConfigFileTextToJson(config, host.readFile(ROOT + config) ?? "{}");
+    const parsed: { config?: unknown } = ts.parseConfigFileTextToJson(config, host.readFile(ROOT + config) ?? "{}");
     // Only the compiler options matter. Which files belong to the project is decided by the change.
-    options = ts.parseJsonConfigFileContent(json ?? {}, { ...host, useCaseSensitiveFileNames: true, readDirectory: () => [] }, posix.dirname(ROOT + config)).options;
+    options = ts.parseJsonConfigFileContent(
+      parsed.config ?? {},
+      { ...host, useCaseSensitiveFileNames: true, readDirectory: () => [] },
+      posix.dirname(ROOT + config),
+    ).options;
   }
-  return { ...options, noEmit: true, allowJs: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true, incremental: false, composite: false };
+  return {
+    ...options,
+    noEmit: true,
+    allowJs: true,
+    skipLibCheck: true,
+    types: [],
+    allowImportingTsExtensions: true,
+    incremental: false,
+    composite: false,
+  };
 }
 
 function inspect(file: ts.SourceFile, path: string, lines: ReadonlySet<number>, checker: ts.TypeChecker): TypedMatch[] {
@@ -121,8 +140,13 @@ function inspect(file: ts.SourceFile, path: string, lines: ReadonlySet<number>, 
 
   const condition = (node: ts.Expression): void => {
     if (ts.isParenthesizedExpression(node)) return condition(node.expression);
-    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return condition(node.operand);
-    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
+      return condition(node.operand);
+    if (
+      ts.isBinaryExpression(node) &&
+      (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    ) {
       condition(node.left);
       return condition(node.right);
     }
@@ -142,14 +166,23 @@ function inspect(file: ts.SourceFile, path: string, lines: ReadonlySet<number>, 
     if (ts.isExpressionStatement(node)) {
       const e = node.expression;
       const makesPromise = ts.isCallExpression(e) || ts.isNewExpression(e);
-      if (makesPromise && parts(checker.getTypeAtLocation(e)).some(isPromise) && !handled(e)) report("typescript/floating-promise", lineOf(e));
-    } else if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node)) condition(node.expression);
+      if (makesPromise && parts(checker.getTypeAtLocation(e)).some(isPromise) && !handled(e))
+        report("typescript/floating-promise", lineOf(e));
+    } else if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node))
+      condition(node.expression);
     else if (ts.isConditionalExpression(node)) condition(node.condition);
-    else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "forEach") {
+    else if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "forEach"
+    ) {
       const callback = node.arguments[0];
-      const isList = parts(checker.getTypeAtLocation(node.expression.expression)).every((t) => checker.isArrayType(t) || checker.isTupleType(t));
+      const isList = parts(checker.getTypeAtLocation(node.expression.expression)).every(
+        (t) => checker.isArrayType(t) || checker.isTupleType(t),
+      );
       const signature = callback && checker.getTypeAtLocation(callback).getCallSignatures()[0];
-      if (isList && signature && isPromise(signature.getReturnType())) report("typescript/async-foreach", lineOf(node.expression.name));
+      if (isList && signature && isPromise(signature.getReturnType()))
+        report("typescript/async-foreach", lineOf(node.expression.name));
     } else if (ts.isSwitchStatement(node)) missingCases(node);
     ts.forEachChild(node, visit);
   };
@@ -158,13 +191,26 @@ function inspect(file: ts.SourceFile, path: string, lines: ReadonlySet<number>, 
     const clauses = node.caseBlock.clauses;
     if (clauses.some(ts.isDefaultClause)) return;
     const all = parts(checker.getTypeAtLocation(node.expression));
-    if (all.length < 2 || !all.every((t) => t.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.EnumLiteral))) return;
-    const covered = new Set(clauses.flatMap((c) => (ts.isCaseClause(c) ? [checker.typeToString(checker.getTypeAtLocation(c.expression))] : [])));
+    if (
+      all.length < 2 ||
+      !all.every((t) => t.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.EnumLiteral))
+    )
+      return;
+    const covered = new Set(
+      clauses.flatMap((c) =>
+        ts.isCaseClause(c) ? [checker.typeToString(checker.getTypeAtLocation(c.expression))] : [],
+      ),
+    );
     const missing = all.map((t) => checker.typeToString(t)).filter((name) => !covered.has(name));
     if (missing.length === 0) return;
     // Anchored to a changed line, which is the switch itself or one of its cases.
     const line = [node, ...clauses].map(lineOf).find((l) => lines.has(l));
-    if (line !== undefined) report("typescript/missing-case", line, missing.slice(0, 5).map((name) => name.slice(0, 60)));
+    if (line !== undefined)
+      report(
+        "typescript/missing-case",
+        line,
+        missing.slice(0, 5).map((name) => name.slice(0, 60)),
+      );
   };
 
   visit(file);

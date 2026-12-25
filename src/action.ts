@@ -17,9 +17,13 @@ function required(name: string, label: string): string {
 }
 
 async function triggeringEvent(): Promise<{ number: number; pushed: boolean }> {
-  const event = (await Bun.file(required("GITHUB_EVENT_PATH", "GITHUB_EVENT_PATH")).json()) as { action?: unknown; pull_request?: { number?: unknown } };
+  const event = (await Bun.file(required("GITHUB_EVENT_PATH", "GITHUB_EVENT_PATH")).json()) as {
+    action?: unknown;
+    pull_request?: { number?: unknown };
+  };
   const number = event.pull_request?.number;
-  if (typeof number !== "number") throw new Error("This action only runs on pull_request_target and pull_request events");
+  if (typeof number !== "number")
+    throw new Error("This action only runs on pull_request_target and pull_request events");
   return { number, pushed: event.action === "synchronize" };
 }
 
@@ -43,7 +47,8 @@ async function main(): Promise<void> {
   const repository = required("GITHUB_REPOSITORY", "GITHUB_REPOSITORY");
   const { number, pushed } = await triggeringEvent();
   const cancel = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
 
   const webUrl = `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}`;
   const dryRun = env("DEEP_REVIEW_DRY_RUN") === "true";
@@ -64,7 +69,13 @@ async function main(): Promise<void> {
     pushed,
     dryRun,
     force: env("DEEP_REVIEW_FORCE") === "true",
-    linters: await readSarif(env("DEEP_REVIEW_SARIF_FILES").split("\n").map((p) => p.trim()).filter(Boolean).map((p) => resolve(env("GITHUB_WORKSPACE") || ".", p))),
+    linters: await readSarif(
+      env("DEEP_REVIEW_SARIF_FILES")
+        .split("\n")
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => resolve(env("GITHUB_WORKSPACE") || ".", p)),
+    ),
     telemetry: new Telemetry(),
     signal: cancel.signal,
     createProvider: (config) => new ProviderRouter(config, credentials),

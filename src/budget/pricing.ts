@@ -35,11 +35,24 @@ const BUILT_IN: Record<string, PriceEntry> = {
   },
   "claude-sonnet-5-6": { standard: usdPerMillion(2, 10, 2.5, 0.1) },
   "claude-opus-5-6": { standard: usdPerMillion(4, 20, 5, 0.2) },
+  "claude-opus-5-5": { standard: usdPerMillion(4, 20, 5, 0.2) },
   "claude-sonnet-5-5": { standard: usdPerMillion(2, 10, 2.5, 0.1) },
-  "gpt-6-luna": { standard: usdPerMillion(0.1, 0.5, 0.125, 0.01), long: { above: 272_000, rates: usdPerMillion(0.2, 0.75, 0.25, 0.02) } },
-  "gpt-6.1-terra": { standard: usdPerMillion(1, 5, 1.25, 0.05), long: { above: 272_000, rates: usdPerMillion(2, 7.5, 2.5, 0.1) } },
-  "gpt-6.2-sol": { standard: usdPerMillion(2, 10, 2.5, 0.1), long: { above: 272_000, rates: usdPerMillion(4, 15, 5, 0.2) } },
-  "gpt-6.3-astra": { standard: usdPerMillion(8, 40, 10, 0.4), long: { above: 272_000, rates: usdPerMillion(16, 60, 20, 0.8) } },
+  "gpt-6-luna": {
+    standard: usdPerMillion(0.1, 0.5, 0.125, 0.01),
+    long: { above: 272_000, rates: usdPerMillion(0.2, 0.75, 0.25, 0.02) },
+  },
+  "gpt-6.1-terra": {
+    standard: usdPerMillion(1, 5, 1.25, 0.05),
+    long: { above: 272_000, rates: usdPerMillion(2, 7.5, 2.5, 0.1) },
+  },
+  "gpt-6.2-sol": {
+    standard: usdPerMillion(2, 10, 2.5, 0.1),
+    long: { above: 272_000, rates: usdPerMillion(4, 15, 5, 0.2) },
+  },
+  "gpt-6.3-astra": {
+    standard: usdPerMillion(8, 40, 10, 0.4),
+    long: { above: 272_000, rates: usdPerMillion(16, 60, 20, 0.8) },
+  },
   "gemini-3.5-flash-lite": { standard: usdPerMillion(0.3, 2.5, 0.3, 0.03) },
   "gemini-3.8-flash": { standard: usdPerMillion(1.5, 7.5, 1.5, 0.15) },
   "gemini-4-argon": { standard: usdPerMillion(4, 20, 4, 0.2) },
@@ -102,7 +115,10 @@ export class PriceTable {
     const { output } = this.rates(model, promptTokens);
     if (output === 0) return Number.MAX_SAFE_INTEGER;
     // Costs are rounded up to whole micro-dollars, so one is kept back.
-    return Math.max(0, Math.floor(((micros - this.worstCaseMicros(model, promptTokens, 0, caching) - 1) * 1000) / output));
+    return Math.max(
+      0,
+      Math.floor(((micros - this.worstCaseMicros(model, promptTokens, 0, caching) - 1) * 1000) / output),
+    );
   }
 
   /** Upper bound: nothing is read from cache, and everything is written to it when caching is on. */

@@ -1,7 +1,16 @@
 import type { Candidate, Category, ChangeUnit } from "../contracts.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
-import { compareChanges, generateFindings, overviewOf, OVERVIEW_CATEGORIES, packageUnits, planPasses, type GenerationContext, type WorkPackage } from "../reviewers/generate.ts";
+import {
+  compareChanges,
+  generateFindings,
+  overviewOf,
+  OVERVIEW_CATEGORIES,
+  packageUnits,
+  planPasses,
+  type GenerationContext,
+  type WorkPackage,
+} from "../reviewers/generate.ts";
 import type { EvidenceRenderer } from "../reviewers/prompt.ts";
 import { interruption, pool } from "./control.ts";
 import type { Features, PipelineInput } from "./pipeline.ts";
@@ -61,16 +70,28 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
     if (direct && passes.length > 0) plan(pkg, passes.flat(), "direct-reviewer");
     if (i > 0 || !features.overview) continue;
     // Nobody who reads one package can see that it contradicts another.
-    const overview = packages.length > 1 ? overviewOf(packages.flatMap((p) => p.units), bundles, maxTokens) : null;
+    const overview =
+      packages.length > 1
+        ? overviewOf(
+            packages.flatMap((p) => p.units),
+            bundles,
+            maxTokens,
+          )
+        : null;
     const categories = OVERVIEW_CATEGORIES.filter((c) => config.categories[c]);
     if (!overview || categories.length === 0) continue;
     show(overview);
     plan(overview, categories, "overview");
   }
 
-  const limit = features.judge ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE)) : config.budget["max-model-calls"];
+  const limit = features.judge
+    ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE))
+    : config.budget["max-model-calls"];
   const allowed = calls.slice(0, limit);
-  if (allowed.length < calls.length) partial.add(`the change needs more model calls than budget.max-model-calls allows (${config.budget["max-model-calls"]})`);
+  if (allowed.length < calls.length)
+    partial.add(
+      `the change needs more model calls than budget.max-model-calls allows (${config.budget["max-model-calls"]})`,
+    );
 
   const reviewed = new Set<string>(units.filter((u) => !pending.has(u.id)).map((u) => u.id));
   const unfinished = new Set<string>(calls.slice(limit).flatMap((c) => c.pkg.units.map((u) => u.id)));
@@ -93,7 +114,10 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
         cachePackage: chain.length > 1,
       };
       try {
-        results[i] = call.role === "overview" ? await compareChanges(call.pkg, call.categories, ctx) : await generateFindings(call.pkg, call.categories, call.role, ctx);
+        results[i] =
+          call.role === "overview"
+            ? await compareChanges(call.pkg, call.categories, ctx)
+            : await generateFindings(call.pkg, call.categories, call.role, ctx);
         succeeded++;
         // A missing second look makes the review partial, but the code was still reviewed.
         if (call.role !== features.discovery) continue;
@@ -103,7 +127,11 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
           if (left === 0) reviewed.add(u.id);
         }
       } catch (error) {
-        const what = { generator: "part of the change", "direct-reviewer": "a direct review of high-risk code", overview: "the comparison between files" }[call.role];
+        const what = {
+          generator: "part of the change",
+          "direct-reviewer": "a direct review of high-risk code",
+          overview: "the comparison between files",
+        }[call.role];
         partial.add(`${what} was not completed: ${interruption(error, input.signal)}`);
         for (const u of call.pkg.units) unfinished.add(u.id);
       }

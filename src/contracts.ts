@@ -113,7 +113,9 @@ export const GeneratedFindingSchema = z.object({
     .string()
     .describe("The single most relevant changed source line, copied exactly, without its line number"),
   evidence_ids: z.array(z.string()).describe("Every evidence ID the claim relies on"),
-  symbols: z.array(z.string()).describe("Functions, types and variables the claim names, exactly as written in the code"),
+  symbols: z
+    .array(z.string())
+    .describe("Functions, types and variables the claim names, exactly as written in the code"),
   assumptions: z.array(z.string()).describe("Anything the claim needs that the evidence does not show"),
   remediation: z.string().describe("The smallest fix, in one or two sentences"),
 });
@@ -129,7 +131,9 @@ export const LookupSchema = z.object({
   kind: z.enum(["definition", "callers", "lines", "base", "text"]),
   target: z
     .string()
-    .describe('definition, callers: one name. lines: "path:start-end" in the new version. base: a name or "path:start-end" before the change. text: exact text to search for in all files, settings included'),
+    .describe(
+      'definition, callers: one name. lines: "path:start-end" in the new version. base: a name or "path:start-end" before the change. text: exact text to search for in all files, settings included',
+    ),
 });
 export type Lookup = z.infer<typeof LookupSchema>;
 
@@ -200,7 +204,13 @@ export const WalkthroughSchema = z.object({
       check: z.string().describe("One thing to try or confirm, or empty"),
     }),
   ),
-  flow: z.array(z.object({ from: z.string().describe("Evidence ID"), to: z.string().describe("Evidence ID"), label: z.string().describe("What moves, in a few words") })),
+  flow: z.array(
+    z.object({
+      from: z.string().describe("Evidence ID"),
+      to: z.string().describe("Evidence ID"),
+      label: z.string().describe("What moves, in a few words"),
+    }),
+  ),
   useful: z.boolean(),
 });
 export type WalkthroughReply = z.infer<typeof WalkthroughSchema>;

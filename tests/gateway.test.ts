@@ -22,7 +22,13 @@ const request: ModelRequest<{ ok: boolean }> = {
 
 function setup(steps: (ModelReply | Error)[], maxCostMicros = 1_000_000) {
   const limits: number[] = [];
-  const budget = new BudgetController({ maxCostMicros, discoveryCostMicros: maxCostMicros, maxModelCalls: 20, maxEscalations: 0, maxConcurrentCalls: 2 });
+  const budget = new BudgetController({
+    maxCostMicros,
+    discoveryCostMicros: maxCostMicros,
+    maxModelCalls: 20,
+    maxEscalations: 0,
+    maxConcurrentCalls: 2,
+  });
   let calls = 0;
   const provider: ModelProvider = {
     name: "test",
@@ -34,7 +40,14 @@ function setup(steps: (ModelReply | Error)[], maxCostMicros = 1_000_000) {
       return step!;
     },
   };
-  const gateway = new ModelGateway(provider, budget, new PriceTable(), new Telemetry("error"), new AbortController().signal, 1);
+  const gateway = new ModelGateway(
+    provider,
+    budget,
+    new PriceTable(),
+    new Telemetry("error"),
+    new AbortController().signal,
+    1,
+  );
   return { budget, limits, calls: () => calls, run: () => gateway.call(request, "judgement") };
 }
 

@@ -57,7 +57,14 @@ export function parseDiff(text: string): FileDiff[] {
     if (line.startsWith("diff --git ")) {
       // For most files the paths are repeated below. This is the only source for mode-only and binary changes.
       const m = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/.exec(line);
-      file = { oldPath: m?.[1] ?? "", newPath: m?.[2] ?? "", status: "modified", binary: false, modeChanged: false, hunks: [] };
+      file = {
+        oldPath: m?.[1] ?? "",
+        newPath: m?.[2] ?? "",
+        status: "modified",
+        binary: false,
+        modeChanged: false,
+        hunks: [],
+      };
       files.push(file);
       continue;
     }

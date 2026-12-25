@@ -1,6 +1,6 @@
 import { PriceTable } from "../budget/pricing.ts";
 import { ConfigError } from "../config/load.ts";
-import type { Config } from "../config/schema.ts";
+import { ROLES, type Config } from "../config/schema.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { isSubscription, type ProviderId } from "./catalog.ts";
 import { cliCommand, cliInstalled, CliProvider } from "./cli.ts";
@@ -20,8 +20,6 @@ export interface Credentials {
 /** Nothing to sign in with. The review is skipped, because Dependabot and forks never get secrets. */
 export class MissingCredentials extends Error {}
 
-const ROLES = ["generator", "direct-reviewer", "adversary", "judge", "escalation", "reranker"] as const;
-
 export const providersOf = (config: Config): ProviderId[] => [...new Set(ROLES.map((r) => config.models[r].provider))];
 
 /** Sends each request to the provider that the configuration names for it. There is no fallback to another one. */
@@ -34,7 +32,8 @@ export class ProviderRouter implements ModelProvider {
     const prices = new PriceTable(config.models.pricing);
     for (const role of ROLES) {
       const { provider, model } = config.models[role];
-      if (!isSubscription(provider) && !prices.has(model)) throw new ConfigError(`No price is known for model "${model}". Add it under models.pricing`);
+      if (!isSubscription(provider) && !prices.has(model))
+        throw new ConfigError(`No price is known for model "${model}". Add it under models.pricing`);
     }
     const missing: string[] = [];
     for (const id of providersOf(config)) {
@@ -73,11 +72,15 @@ function create(id: ProviderId, config: Config, { keys, baseUrls }: Credentials)
       return keys.gemini ? new GeminiProvider(keys.gemini, baseUrls?.gemini) : null;
     case "openai-compatible":
       // A server on the same machine may not need a key.
-      return new OpenAICompatibleProvider(keys["openai-compatible"] ?? "", baseUrls?.["openai-compatible"] ?? config.models["base-url"]!);
+      return new OpenAICompatibleProvider(
+        keys["openai-compatible"] ?? "",
+        baseUrls?.["openai-compatible"] ?? config.models["base-url"]!,
+      );
     case "claude-code":
     case "codex":
     case "copilot":
-      if (!cliInstalled(id)) throw new ConfigError(`The provider "${id}" needs the "${cliCommand(id)}" command, which is not installed`);
+      if (!cliInstalled(id))
+        throw new ConfigError(`The provider "${id}" needs the "${cliCommand(id)}" command, which is not installed`);
       return new CliProvider(id);
   }
 }

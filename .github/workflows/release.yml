@@ -1,9 +1,19 @@
 name: Release
+# Starts when somebody pushes a tag like v1.2.3, or creates one here with "Run workflow". The tag gives the version:
+# it is written to package.json, in the release and on main. main has no bundle, so the tag is moved to a commit that
+# adds dist/ to the tagged one.
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release from main, such as 1.2.3
+        required: true
 permissions:
   contents: read
+concurrency:
+  group: release
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -12,21 +22,51 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      MAIN: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The commit that was tagged, also when this runs again after the tag was moved.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version || github.ref_name }}
+        run: |
+          version="${REQUESTED#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A version has to look like 1.2.3"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD "origin/$MAIN"; then
+            echo "::error::Only commits on $MAIN can be released"
+            exit 1
+          fi
+          state="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$version\" and (.draft | not)) | .immutable")"
+          if [ "$state" = true ]; then
+            echo "::error::v$version is published and locked, so the bundle cannot be added. Push a tag or use Run workflow instead of publishing a release by hand, or turn off immutable releases."
+            exit 1
+          fi
+          if [ -n "$state" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::v$version is released already"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
+      - run: 'sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json'
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
       - run: bun run build
       - name: Package
         run: |
-          test -z "$(git status --porcelain dist)" || { echo "dist is out of date"; exit 1; }
-          tar -czf "deep-review-${GITHUB_REF_NAME}.tar.gz" action.yml reproduce confirm README.md docs dist
-          sha256sum "deep-review-${GITHUB_REF_NAME}.tar.gz" > SHA256SUMS
+          tar -czf "deep-review-$TAG.tar.gz" action.yml reproduce confirm README.md docs dist
+          sha256sum "deep-review-$TAG.tar.gz" > SHA256SUMS
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
@@ -34,10 +74,39 @@ jobs:
           output-file: sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      # The files in dist/ too, because those are what the tag runs.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: deep-review-*.tar.gz
+          subject-path: |
+            deep-review-*.tar.gz
+            dist/*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes deep-review-*.tar.gz SHA256SUMS sbom.spdx.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --force dist package.json
+          git commit --quiet --message "Release $TAG"
+          git tag --force "$TAG"
+          gh auth setup-git
+          git push --force origin "refs/tags/$TAG"
+          assets=("deep-review-$TAG.tar.gz" SHA256SUMS sbom.spdx.json)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${assets[@]}"
+          else
+            gh release create "$TAG" --verify-tag --generate-notes \
+              --notes "Pin it as \`uses: $GITHUB_REPOSITORY@$(git rev-parse HEAD) # $TAG\`" "${assets[@]}"
+          fi
+      - name: Write the version to the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin "$MAIN"
+          git checkout --quiet --detach FETCH_HEAD
+          current="$(jq -r .version package.json)"
+          # A fix for an older version does not lower it.
+          if [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" = "$current" ]; then exit 0; fi
+          sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
+          git commit --quiet --message "Raise the version to $VERSION" package.json
+          git push origin "HEAD:refs/heads/$MAIN"

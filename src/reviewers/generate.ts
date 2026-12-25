@@ -2,7 +2,14 @@ import generatorPrompt from "../../prompts/generator.md" with { type: "text" };
 import overviewPrompt from "../../prompts/overview.md" with { type: "text" };
 import { HIGH_RISK } from "../analysis/risk.ts";
 import type { Config, Profile } from "../config/schema.ts";
-import { GenerationSchema, type Candidate, type Category, type ChangeUnit, type Evidence, type GeneratedFinding } from "../contracts.ts";
+import {
+  GenerationSchema,
+  type Candidate,
+  type Category,
+  type ChangeUnit,
+  type Evidence,
+  type GeneratedFinding,
+} from "../contracts.ts";
 import { evidenceTokens } from "../evidence/store.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { roleSettings } from "../models/provider.ts";
@@ -21,10 +28,15 @@ export interface WorkPackage {
 const PASSES: Record<Profile, number> = { economy: 1, balanced: 2, deep: 3 };
 
 /** Riskiest first, so that whatever does not fit matters least. */
-export const byRisk = (a: ChangeUnit, b: ChangeUnit): number => b.riskScore - a.riskScore || a.path.localeCompare(b.path);
+export const byRisk = (a: ChangeUnit, b: ChangeUnit): number =>
+  b.riskScore - a.riskScore || a.path.localeCompare(b.path);
 
 /** Puts units together until the package is full. High-risk units are kept apart, because they are read twice. */
-export function packageUnits(units: ChangeUnit[], bundles: Map<string, EvidenceBundle>, maxTokens: number): WorkPackage[] {
+export function packageUnits(
+  units: ChangeUnit[],
+  bundles: Map<string, EvidenceBundle>,
+  maxTokens: number,
+): WorkPackage[] {
   const packages: (WorkPackage & { tokens: number })[] = [];
   const ordered = [...units].sort(byRisk);
   for (const unit of ordered) {
@@ -32,7 +44,8 @@ export function packageUnits(units: ChangeUnit[], bundles: Map<string, EvidenceB
     if (!bundle || bundle.change.length === 0) continue;
     const highRisk = unit.riskScore >= HIGH_RISK;
     const items = [...bundle.change, ...bundle.context];
-    const cost = (into: Evidence[]) => items.filter((e) => !into.includes(e)).reduce((n, e) => n + evidenceTokens(e), 0);
+    const cost = (into: Evidence[]) =>
+      items.filter((e) => !into.includes(e)).reduce((n, e) => n + evidenceTokens(e), 0);
     const target = packages.find((p) => p.highRisk === highRisk && p.tokens + cost(p.evidence) <= maxTokens);
     if (target) {
       target.tokens += cost(target.evidence);
@@ -90,22 +103,38 @@ export function changesOf(units: ChangeUnit[], bundles: Map<string, EvidenceBund
 }
 
 /** For the pass that compares files. Null when all changes come from one. */
-export function overviewOf(units: ChangeUnit[], bundles: Map<string, EvidenceBundle>, maxTokens: number): WorkPackage | null {
+export function overviewOf(
+  units: ChangeUnit[],
+  bundles: Map<string, EvidenceBundle>,
+  maxTokens: number,
+): WorkPackage | null {
   const pkg = changesOf(units, bundles, maxTokens);
   return new Set(pkg.units.map((u) => u.path)).size > 1 ? pkg : null;
 }
 
 /** Description, list of changes and evidence. */
 export function material(pkg: WorkPackage, ctx: Pick<GenerationContext, "renderer" | "pullRequest">): string {
-  const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(0, 2000);
+  const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(
+    0,
+    2000,
+  );
   const changes = pkg.units
-    .map((u) => `- ${u.path}${u.symbol ? ` ${u.symbol}` : ""}: ${u.changeType}${u.riskFactors.length ? ` (${u.riskFactors.join(", ")})` : ""}`)
+    .map(
+      (u) =>
+        `- ${u.path}${u.symbol ? ` ${u.symbol}` : ""}: ${u.changeType}${u.riskFactors.length ? ` (${u.riskFactors.join(", ")})` : ""}`,
+    )
     .join("\n");
-  return ctx.renderer.untrusted(`Pull request description:\n${description}\n\nChanged code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`);
+  return ctx.renderer.untrusted(
+    `Pull request description:\n${description}\n\nChanged code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`,
+  );
 }
 
 /** One look at all changes together. It is told to leave alone what the other passes can see. */
-export async function compareChanges(pkg: WorkPackage, categories: Category[], ctx: GenerationContext): Promise<Omit<Candidate, "id">[]> {
+export async function compareChanges(
+  pkg: WorkPackage,
+  categories: Category[],
+  ctx: GenerationContext,
+): Promise<Omit<Candidate, "id">[]> {
   const reply = await ctx.gateway.call(
     {
       task: "overview",
@@ -129,7 +158,9 @@ export async function generateFindings(
   const packs = packsFor(pkg.units, pkg.evidence.map((e) => e.content).join("\n"));
   const shared = [
     material(pkg, ctx),
-    packs.length > 0 ? `Known failure patterns for this code:\n\n${packs.map((p) => `${p.name}:\n${p.text.trim()}`).join("\n\n")}` : "",
+    packs.length > 0
+      ? `Known failure patterns for this code:\n\n${packs.map((p) => `${p.name}:\n${p.text.trim()}`).join("\n\n")}`
+      : "",
   ]
     .filter(Boolean)
     .join("\n\n");

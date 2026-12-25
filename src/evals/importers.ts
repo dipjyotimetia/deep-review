@@ -47,11 +47,29 @@ async function json<T>(path: string, schema: z.ZodType<T>): Promise<T> {
 }
 
 /** https://github.com/review-bench/reviewbench: corpus/manifest.json and golden/ */
-async function* reviewBench(dir: string): AsyncGenerator<Draft> {
-  const Manifest = z.array(z.object({ nwo, pr_number: z.int(), base: sha, head: sha, title: z.string(), body: z.string().nullish(), language: z.string().nullish() }));
+async function* reviewBench(dir: string): AsyncGenerator<Draft, void> {
+  const Manifest = z.array(
+    z.object({
+      nwo,
+      pr_number: z.int(),
+      base: sha,
+      head: sha,
+      title: z.string(),
+      body: z.string().nullish(),
+      language: z.string().nullish(),
+    }),
+  );
   const Golden = z.object({
     findings: z.array(
-      z.object({ file: z.string().nullish(), start_line: z.int().nullish(), end_line: z.int().nullish(), message: z.string(), tp_fp: z.string(), severity: z.string().nullish(), scope: z.string().nullish() }),
+      z.object({
+        file: z.string().nullish(),
+        start_line: z.int().nullish(),
+        end_line: z.int().nullish(),
+        message: z.string(),
+        tp_fp: z.string(),
+        severity: z.string().nullish(),
+        scope: z.string().nullish(),
+      }),
     ),
   });
   for (const pr of await json(join(dir, "corpus/manifest.json"), Manifest)) {
@@ -66,15 +84,25 @@ async function* reviewBench(dir: string): AsyncGenerator<Draft> {
       base: pr.base,
       head: pr.head,
       // Refuted findings, and defects that the pull request did not cause, are not expected.
-      defects: findings.filter((f) => f.tp_fp === "tp" && f.scope !== "pre-existing").map((f) => defect(f.file, f.start_line, f.end_line, f.severity, f.message)),
+      defects: findings
+        .filter((f) => f.tp_fp === "tp" && f.scope !== "pre-existing")
+        .map((f) => defect(f.file, f.start_line, f.end_line, f.severity, f.message)),
       tags: pr.language ? [pr.language.toLowerCase()] : [],
     };
   }
 }
 
 /** https://github.com/withmartian/code-review-benchmark: offline/golden_comments/. Neither commits nor lines. */
-async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft> {
-  const Golden = z.array(z.object({ pr_title: z.string(), url: z.string(), comments: z.array(z.object({ comment: z.string(), severity: z.string().nullish(), category: z.string().nullish() })) }));
+async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft, void> {
+  const Golden = z.array(
+    z.object({
+      pr_title: z.string(),
+      url: z.string(),
+      comments: z.array(
+        z.object({ comment: z.string(), severity: z.string().nullish(), category: z.string().nullish() }),
+      ),
+    }),
+  );
   const from = join(dir, "offline/golden_comments");
   for (const name of (await readdir(from)).filter((n) => n.endsWith(".json")).sort()) {
     for (const pr of await json(join(from, name), Golden)) {
@@ -96,9 +124,26 @@ async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft> {
 }
 
 /** https://huggingface.co/datasets/foundry-ai/swe-prbench: prs.jsonl and annotations/ */
-async function* swePrBench(dir: string): AsyncGenerator<Draft> {
-  const Row = z.object({ task_id: z.string().regex(/^[\w.-]+$/), repo: nwo, language: z.string().nullish(), base_commit: sha, head_commit: sha, title: z.string().nullish(), description: z.string().nullish() });
-  const Notes = z.object({ comments: z.array(z.object({ body: z.string(), file: z.string().nullish(), line: z.int().nullish(), is_initiating_comment: z.boolean().default(true) })) });
+async function* swePrBench(dir: string): AsyncGenerator<Draft, void> {
+  const Row = z.object({
+    task_id: z.string().regex(/^[\w.-]+$/),
+    repo: nwo,
+    language: z.string().nullish(),
+    base_commit: sha,
+    head_commit: sha,
+    title: z.string().nullish(),
+    description: z.string().nullish(),
+  });
+  const Notes = z.object({
+    comments: z.array(
+      z.object({
+        body: z.string(),
+        file: z.string().nullish(),
+        line: z.int().nullish(),
+        is_initiating_comment: z.boolean().default(true),
+      }),
+    ),
+  });
   for (const line of (await Bun.file(join(dir, "prs.jsonl")).text()).split("\n")) {
     if (!line.trim()) continue;
     const pr = Row.parse(JSON.parse(line));
@@ -117,9 +162,20 @@ async function* swePrBench(dir: string): AsyncGenerator<Draft> {
   }
 }
 
-function defect(path: string | null | undefined, start: number | null | undefined, end: number | null | undefined, rating: string | null | undefined, note: string): Defect {
+function defect(
+  path: string | null | undefined,
+  start: number | null | undefined,
+  end: number | null | undefined,
+  rating: string | null | undefined,
+  note: string,
+): Defect {
   const placed = path && start && start > 0;
-  return { ...(placed ? { path, lines: [start, Math.max(start, end ?? start)] as [number, number] } : {}), side: "RIGHT", severity: severity(rating), note: note.slice(0, NOTE_LIMIT) };
+  return {
+    ...(placed ? { path, lines: [start, Math.max(start, end ?? start)] as [number, number] } : {}),
+    side: "RIGHT",
+    severity: severity(rating),
+    note: note.slice(0, NOTE_LIMIT),
+  };
 }
 
 export const FORMATS = { reviewbench: reviewBench, martian, "swe-prbench": swePrBench } as const;
@@ -129,7 +185,14 @@ export type Format = keyof typeof FORMATS;
  * Writes cases that name a repository and two commits. The code itself is fetched when the case runs, so no
  * third-party source is copied. Pull requests that cannot be found any more are reported and left out.
  */
-export async function importBenchmark(format: Format, input: string, output: string, limit: number, lookup: Lookup, onSkip: (id: string, reason: string) => void): Promise<number> {
+export async function importBenchmark(
+  format: Format,
+  input: string,
+  output: string,
+  limit: number,
+  lookup: Lookup,
+  onSkip: (id: string, reason: string) => void,
+): Promise<number> {
   let written = 0;
   const drafts = FORMATS[format](input, lookup);
   while (written < limit) {

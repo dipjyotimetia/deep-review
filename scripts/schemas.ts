@@ -6,5 +6,8 @@ import { GenerationSchema, VerdictSchema } from "../src/contracts.ts";
 const outdir = process.argv[2] ?? "schemas";
 const schemas = { config: ConfigSchema, finding: GenerationSchema, verdict: VerdictSchema };
 for (const [name, schema] of Object.entries(schemas)) {
-  await Bun.write(`${outdir}/${name}.schema.json`, `${JSON.stringify(z.toJSONSchema(schema, { io: "input" }), null, 2)}\n`);
+  await Bun.write(
+    `${outdir}/${name}.schema.json`,
+    `${JSON.stringify(z.toJSONSchema(schema, { io: "input" }), null, 2)}\n`,
+  );
 }

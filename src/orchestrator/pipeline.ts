@@ -128,11 +128,24 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     maxEscalations: config.budget["max-escalations"],
     maxConcurrentCalls: config.budget["max-concurrency"],
   });
-  const gateway = new ModelGateway(input.provider, budget, new PriceTable(config.models.pricing), telemetry, signal, input.retryBackoffMs);
-  const store = new EvidenceStore(repo, { head: snapshot.headSha, base: snapshot.mergeBaseSha }, config.security["redact-secrets"]);
+  const gateway = new ModelGateway(
+    input.provider,
+    budget,
+    new PriceTable(config.models.pricing),
+    telemetry,
+    signal,
+    input.retryBackoffMs,
+  );
+  const store = new EvidenceStore(
+    repo,
+    { head: snapshot.headSha, base: snapshot.mergeBaseSha },
+    config.security["redact-secrets"],
+  );
 
   // --- What changed -------------------------------------------------------
-  const allFiles = await telemetry.span("diff.parse", async () => parseDiff(await repo.diff(snapshot.mergeBaseSha, snapshot.headSha)));
+  const allFiles = await telemetry.span("diff.parse", async () =>
+    parseDiff(await repo.diff(snapshot.mergeBaseSha, snapshot.headSha)),
+  );
   const coverage: Coverage = {
     filesChanged: allFiles.length,
     filesExcluded: 0,
@@ -144,10 +157,15 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     skipped: [],
   };
   const files = await eligibleFiles(allFiles, input, coverage, partial);
-  const { units, carried, untouched } = await telemetry.span("changes.classify", () => classify(files, input, coverage));
+  const { units, carried, untouched } = await telemetry.span("changes.classify", () =>
+    classify(files, input, coverage),
+  );
   const unitsById = new Map(units.map((u) => [u.id, u]));
   const filesByPath = new Map(files.map((f) => [f.newPath, f]));
-  const retriever = new Retriever(repo, store, config.context, { near: files.map((f) => f.newPath), excluded: excludes(config) });
+  const retriever = new Retriever(repo, store, config.context, {
+    near: files.map((f) => f.newPath),
+    excluded: excludes(config),
+  });
   const renderer = new EvidenceRenderer(store, files);
 
   // --- Evidence -----------------------------------------------------------
@@ -167,7 +185,9 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   });
   for (const u of units) if (!bundles.has(u.id)) unfinished.add(u.id);
   if (bundles.size < units.length) partial.add("the review ran out of time or was cancelled");
-  const shown = new Map<string, Set<string>>(units.map((u) => [u.id, new Set((bundles.get(u.id)?.change ?? []).map((e) => e.id))]));
+  const shown = new Map<string, Set<string>>(
+    units.map((u) => [u.id, new Set((bundles.get(u.id)?.change ?? []).map((e) => e.id))]),
+  );
 
   // --- Hypotheses ---------------------------------------------------------
   const candidates: Candidate[] = [];
@@ -180,7 +200,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
         const bundle = bundles.get(unit.id);
         if (bundle) collect(analyseUnit(unit, bundle));
       }
-      if (config.verification["type-analysis"]) collect(await analyseTypes(units, bundles, repo, snapshot.headSha, telemetry, signal));
+      if (config.verification["type-analysis"])
+        collect(await analyseTypes(units, bundles, repo, snapshot.headSha, telemetry, signal));
       collect(linterFindings(input.linters ?? [], units, bundles));
     });
   }
@@ -193,24 +214,43 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   for (const u of units) if (!discovery.reviewed.has(u.id)) unfinished.add(u.id);
   coverage.unitsReviewed = discovery.reviewed.size;
   const eligibleByPath = Map.groupBy(units, (u) => u.path);
-  coverage.filesReviewed = files.filter((f) => (eligibleByPath.get(f.newPath) ?? []).every((u) => discovery.reviewed.has(u.id))).length;
+  coverage.filesReviewed = files.filter((f) =>
+    (eligibleByPath.get(f.newPath) ?? []).every((u) => discovery.reviewed.has(u.id)),
+  ).length;
   telemetry.count("review_findings_discovered_total", candidates.length);
 
-  const record = (c: Candidate & Partial<VerifiedCandidate & JudgedFinding & ApprovedFinding>, outcome: Outcome, gate: string, reason: string) => {
+  const record = (
+    c: Candidate & Partial<VerifiedCandidate & JudgedFinding & ApprovedFinding>,
+    outcome: Outcome,
+    gate: string,
+    reason: string,
+  ) => {
     records.push(toRecord(c, outcome, gate, reason, store));
-    if (outcome !== "published" && outcome !== "overflow") telemetry.log("debug", "finding dropped", { id: c.id, outcome, gate });
+    if (outcome !== "published" && outcome !== "overflow")
+      telemetry.log("debug", "finding dropped", { id: c.id, outcome, gate });
   };
 
   // --- Structural verification --------------------------------------------
   const verified: VerifiedCandidate[] = [];
   await telemetry.span("evidence.verify", async () => {
     for (const c of candidates) {
-      const result = await verifyStructure(c, { store, retriever, units: unitsById, files: filesByPath, config, shown });
+      const result = await verifyStructure(c, {
+        store,
+        retriever,
+        units: unitsById,
+        files: filesByPath,
+        config,
+        shown,
+      });
       if (result.ok) verified.push(result.finding);
       else if (!features.verification) verified.push(unverified(c, unitsById));
       else {
         record(c, "rejected", result.gate, result.reason);
-        telemetry.count(result.gate === "anchor" ? "review_anchor_validation_failures_total" : "review_evidence_validation_failures_total");
+        telemetry.count(
+          result.gate === "anchor"
+            ? "review_anchor_validation_failures_total"
+            : "review_evidence_validation_failures_total",
+        );
       }
     }
   });
@@ -224,8 +264,16 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       record(v, "duplicate", "already-reported", "an earlier review already commented on this");
       return false;
     }
-    if (!v.deterministicProof && wasRejected(rejected, unitsById.get(v.unitId)!.key, fingerprintOf(v), rejectedText(v))) {
-      record(v, "rejected", "rejected-before", "an earlier review turned this down, and the code has not changed since");
+    if (
+      !v.deterministicProof &&
+      wasRejected(rejected, unitsById.get(v.unitId)!.key, fingerprintOf(v), rejectedText(v))
+    ) {
+      record(
+        v,
+        "rejected",
+        "rejected-before",
+        "an earlier review turned this down, and the code has not changed since",
+      );
       return false;
     }
     return true;
@@ -244,26 +292,46 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       continue;
     }
     accepted.push(provenFinding(proven));
-    for (const c of group) if (c !== proven) record(c, "duplicate", "cluster", "describes the same root cause as another finding");
+    for (const c of group)
+      if (c !== proven) record(c, "duplicate", "cluster", "describes the same root cause as another finding");
   }
   /** What is known about the place, in words too different to be sure that it is the same defect. */
   const related = (c: VerifiedCandidate): JudgeCase["related"] => [
-    ...known.filter((k) => sameSpot(k, issueOf(c)) || k.fingerprint === fingerprintOf(c)).map((k) => ({ id: `K-${k.commentId}`, text: k.text.slice(0, 600) })),
-    ...accepted.filter((a) => a.deterministicProof && sameSpot(issueOf(a), issueOf(c))).map((a) => ({ id: a.id, text: `${a.title}. ${a.claim}` })),
+    ...known
+      .filter((k) => sameSpot(k, issueOf(c)) || k.fingerprint === fingerprintOf(c))
+      .map((k) => ({ id: `K-${k.commentId}`, text: k.text.slice(0, 600) })),
+    ...accepted
+      .filter((a) => a.deterministicProof && sameSpot(issueOf(a), issueOf(c)))
+      .map((a) => ({ id: a.id, text: `${a.title}. ${a.claim}` })),
   ];
   await telemetry.span("llm.judge", async () => {
-    const judging: JudgeContext = { gateway, budget, store, retriever, renderer, config, rulesText: input.rulesText, cacheSystem: judged.length >= 3, verdictFirst: features.verdictFirst };
+    const judging: JudgeContext = {
+      gateway,
+      budget,
+      store,
+      retriever,
+      renderer,
+      config,
+      rulesText: input.rulesText,
+      cacheSystem: judged.length >= 3,
+      verdictFirst: features.verdictFirst,
+    };
     let waiting = judged;
     // If the first wording of an issue fails, one other gets a chance.
     for (let turn = 0; turn < 2 && waiting.length > 0; turn++) {
       const next: VerifiedCandidate[][] = [];
       const groupOf = new Map(waiting.map((group) => [group[turn]!.id, group]));
-      const cases = waiting.map((group): JudgeCase => ({ candidate: group[turn]!, bundle: bundles.get(group[turn]!.unitId)!, related: related(group[turn]!) }));
+      const cases = waiting.map((group): JudgeCase => ({
+        candidate: group[turn]!,
+        bundle: bundles.get(group[turn]!.unitId)!,
+        related: related(group[turn]!),
+      }));
       await pool(batches(cases), config.budget["max-concurrency"], async (batch) => {
         for (const [i, result] of (await adjudicate(batch, judging)).entries()) {
           const c = batch[i]!.candidate;
           const others = groupOf.get(c.id)!.slice(turn + 1);
-          const settle = (reason: string, outcome: Outcome = "duplicate") => others.forEach((o) => record(o, outcome, "cluster", reason));
+          const settle = (reason: string, outcome: Outcome = "duplicate") =>
+            others.forEach((o) => record(o, outcome, "cluster", reason));
           if (result.outcome === "accepted") {
             accepted.push(result.finding);
             settle("describes the same root cause as another finding");
@@ -286,7 +354,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
               partial.add("some findings could not be judged: the judge left them out");
               unfinished.add(c.unitId);
             }
-            if (result.outcome === "rejected") rejected.push({ unit: unitsById.get(c.unitId)!.key, fp: fingerprintOf(c), text: rejectedText(c) });
+            if (result.outcome === "rejected")
+              rejected.push({ unit: unitsById.get(c.unitId)!.key, fp: fingerprintOf(c), text: rejectedText(c) });
             record(result.finding ?? c, result.outcome, result.gate, result.reason);
             if (others.length === 0) continue;
             if (turn === 0) next.push(groupOf.get(c.id)!);
@@ -307,7 +376,13 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   again.sort((a, b) => Number(replies.has(b.commentId)) - Number(replies.has(a.commentId)));
   if (again.length > 0) {
     try {
-      await telemetry.span("findings.revalidate", () => recheck(again, { repo, headSha: snapshot.headSha, gateway, config, excluded: excludes(config), arguments: replies }, rechecks));
+      await telemetry.span("findings.revalidate", () =>
+        recheck(
+          again,
+          { repo, headSha: snapshot.headSha, gateway, config, excluded: excludes(config), arguments: replies },
+          rechecks,
+        ),
+      );
     } catch (error) {
       // They stay open, which is what the comment already says.
       telemetry.log("info", "earlier findings were not checked again", { reason: interruption(error, signal) });
@@ -323,8 +398,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     for (const f of accepted) {
       const result = applyPolicy(f, config);
       if (!result.ok) record({ ...f, quality: result.quality }, "suppressed", result.gate, result.reason);
-      else if (features.verification && !anchorIsValid(f.anchor, filesByPath.get(f.anchor.path))) record(f, "suppressed", "anchor", "the position is outside the diff");
-      else if (features.verification && !result.finding.verdict.supporting_evidence_ids.some((id) => store.get(id))) record(f, "suppressed", "evidence", "there is no evidence to show");
+      else if (features.verification && !anchorIsValid(f.anchor, filesByPath.get(f.anchor.path)))
+        record(f, "suppressed", "anchor", "the position is outside the diff");
+      else if (features.verification && !result.finding.verdict.supporting_evidence_ids.some((id) => store.get(id)))
+        record(f, "suppressed", "evidence", "there is no evidence to show");
       else {
         // A second defect on the same line would have the fingerprint of the first, and count as already posted.
         let { fingerprint } = result.finding;
@@ -379,7 +456,11 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
 
   // --- Walkthrough --------------------------------------------------------
   const everything = [...units, ...carried];
-  const wanted = features.walkthrough && !nothingWorked && (config.publication.walkthrough === "always" || (config.publication.walkthrough === "auto" && needsExplaining(everything)));
+  const wanted =
+    features.walkthrough &&
+    !nothingWorked &&
+    (config.publication.walkthrough === "always" ||
+      (config.publication.walkthrough === "auto" && needsExplaining(everything)));
   const explain = async (): Promise<Walkthrough | null> => {
     if (!wanted) return null;
     try {
@@ -388,14 +469,21 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
         await pool(carried, 8, async (unit) => {
           if (!signal.aborted) bundles.set(unit.id, await retriever.retrieve(unit, false));
         });
-        const walkthrough = await writeWalkthrough(everything, bundles, { gateway, renderer, config, pullRequest: input.pullRequest });
+        const walkthrough = await writeWalkthrough(everything, bundles, {
+          gateway,
+          renderer,
+          config,
+          pullRequest: input.pullRequest,
+        });
         if (!walkthrough) telemetry.log("info", "the change was left without a walkthrough");
         return walkthrough;
       });
     } catch (error) {
       // The findings are already out, and their summary must follow whatever went wrong here.
       const expected = signal.aborted || error instanceof BudgetExhausted || error instanceof ModelUnavailable;
-      telemetry.log(expected ? "info" : "warn", "no walkthrough was written", { reason: expected ? interruption(error, signal) : "unexpected error" });
+      telemetry.log(expected ? "info" : "warn", "no walkthrough was written", {
+        reason: expected ? interruption(error, signal) : "unexpected error",
+      });
       return null;
     }
   };
@@ -411,7 +499,12 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     explain,
     records,
     coverage,
-    progress: { carried: carried.map((u) => u.key), finished: new Map(units.filter((u) => !unfinished.has(u.id)).map((u) => [u.id, u.key])), open: unfinished.size, rejected },
+    progress: {
+      carried: carried.map((u) => u.key),
+      finished: new Map(units.filter((u) => !unfinished.has(u.id)).map((u) => [u.id, u.key])),
+      open: unfinished.size,
+      rejected,
+    },
     // Explaining comes later and costs money too. When it is refused, the review itself still had enough.
     get budget() {
       return { ...budget.state, refusedRequests };
@@ -432,7 +525,12 @@ export const issueOf = (f: VerifiedCandidate): Issue => ({
 /** Only for ablation runs: keeps a finding that failed verification so that its cost in precision can be measured. */
 function unverified(c: Candidate, units: Map<string, ChangeUnit>): VerifiedCandidate {
   const unit = units.get(c.unitId)!;
-  return { ...c, anchor: { path: unit.path, line: 0, side: "RIGHT", text: c.anchorQuote }, symbol: unit.symbol, priority: 0 };
+  return {
+    ...c,
+    anchor: { path: unit.path, line: 0, side: "RIGHT", text: c.anchorQuote },
+    symbol: unit.symbol,
+    priority: 0,
+  };
 }
 
 function toRecord(
@@ -455,11 +553,25 @@ function toRecord(
     path: c.anchor?.path ?? "",
     line: c.anchor?.line ?? null,
     // What the judge cited is what the comment shows, and it may have found more than the reviewer.
-    evidence: [...new Set([...c.evidenceIds, ...(c.verdict?.supporting_evidence_ids ?? []), ...(c.verdict?.contradicting_evidence_ids ?? [])])]
+    evidence: [
+      ...new Set([
+        ...c.evidenceIds,
+        ...(c.verdict?.supporting_evidence_ids ?? []),
+        ...(c.verdict?.contradicting_evidence_ids ?? []),
+      ]),
+    ]
       .map((id) => store.get(id))
       .filter((e) => e !== undefined)
-      .map((e) => ({ id: e.id, path: e.path, revision: e.revision, lines: `${e.startLine}-${e.endLine}`, hash: e.contentHash })),
-    verdict: c.verdict ? { ...(verdict as FindingRecord["verdict"] & object), decision_reason: redactSecrets(c.verdict.decision_reason) } : null,
+      .map((e) => ({
+        id: e.id,
+        path: e.path,
+        revision: e.revision,
+        lines: `${e.startLine}-${e.endLine}`,
+        hash: e.contentHash,
+      })),
+    verdict: c.verdict
+      ? { ...(verdict as FindingRecord["verdict"] & object), decision_reason: redactSecrets(c.verdict.decision_reason) }
+      : null,
     evidenceLevel: c.evidenceLevel ?? (c.anchor ? "E1" : "E0"),
     quality: c.quality ?? null,
     fingerprint: c.fingerprint ?? null,

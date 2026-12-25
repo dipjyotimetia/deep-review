@@ -6,7 +6,11 @@ import type { Place, Walkthrough } from "./write.ts";
 export const ARTIFACT_NAME = "Deep Review Walkthrough";
 
 /** Parentheses end a Markdown link, and encodeURIComponent leaves them alone. */
-const encoded = (path: string): string => path.split("/").map((p) => encodeURIComponent(p).replace(/[()'*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join("/");
+const encoded = (path: string): string =>
+  path
+    .split("/")
+    .map((p) => encodeURIComponent(p).replace(/[()'*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join("/");
 const cell = (text: string): string => safeInline(text, 300).replace(/\\*\|/g, "\\|");
 
 /**
@@ -20,17 +24,34 @@ export function renderWalkthrough(w: Walkthrough, snapshot: ReviewSnapshot, repo
   };
   const lines = ["# Walkthrough", "", safeMarkdown(w.overview), ""];
   if (w.behaviour.length > 0) {
-    lines.push("## What changes", "", "| Area | Before | After |", "|---|---|---|", ...w.behaviour.map((b) => `| ${cell(b.area)} | ${cell(b.before)} | ${cell(b.after)} |`), "");
+    lines.push(
+      "## What changes",
+      "",
+      "| Area | Before | After |",
+      "|---|---|---|",
+      ...w.behaviour.map((b) => `| ${cell(b.area)} | ${cell(b.before)} | ${cell(b.after)} |`),
+      "",
+    );
   }
   const diagram = flowchart(w.flow);
   if (diagram) lines.push("## How it fits together", "", diagram, "");
   lines.push("## Where to look", "");
   for (const [i, s] of w.stops.entries()) {
-    lines.push(`### ${i + 1}. ${safeInline(s.title, 120)}`, "", s.places.map(link).join(" · "), "", safeMarkdown(s.explanation), "");
+    lines.push(
+      `### ${i + 1}. ${safeInline(s.title, 120)}`,
+      "",
+      s.places.map(link).join(" · "),
+      "",
+      safeMarkdown(s.explanation),
+      "",
+    );
     if (s.check.trim()) lines.push(`**Check:** ${safeMarkdown(s.check, 500)}`, "");
   }
-  if (w.sectionsLeftOut > 0) lines.push(`${w.sectionsLeftOut} changed section(s) did not fit and are not described here.`, "");
-  lines.push(`<sub>Written by a model from the diff at ${safeCode(snapshot.headSha.slice(0, 7))}, to help with reading. Nobody has verified it, and the checks are suggestions and not test results. Verified findings are in the review comments.</sub>`);
+  if (w.sectionsLeftOut > 0)
+    lines.push(`${w.sectionsLeftOut} changed section(s) did not fit and are not described here.`, "");
+  lines.push(
+    `<sub>Written by a model from the diff at ${safeCode(snapshot.headSha.slice(0, 7))}, to help with reading. Nobody has verified it, and the checks are suggestions and not test results. Verified findings are in the review comments.</sub>`,
+  );
   return lines.join("\n");
 }
 

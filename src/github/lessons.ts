@@ -23,7 +23,9 @@ export function lessons(here: ClosedFinding[], elsewhere: ClosedFinding[]): Less
   const used = new Set<ClosedFinding>();
   for (const f of here) {
     if (used.has(f)) continue;
-    const alike = [...here, ...elsewhere].filter((o) => !used.has(o) && (o === f || (o.category === f.category && similarity(o.text, f.text) >= 0.25)));
+    const alike = [...here, ...elsewhere].filter(
+      (o) => !used.has(o) && (o === f || (o.category === f.category && similarity(o.text, f.text) >= 0.25)),
+    );
     const pullRequests = new Set(alike.map((o) => o.pullRequest)).size;
     if (alike.length < MIN_FINDINGS || pullRequests < MIN_PULL_REQUESTS) continue;
     for (const o of alike) used.add(o);

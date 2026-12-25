@@ -20,14 +20,23 @@ const role = (tier: Tier, defaultEffort: z.infer<typeof effort>, maxOutput: numb
 
 type Tier = "small" | "strong";
 
+export const ROLES = ["generator", "direct-reviewer", "adversary", "judge", "escalation", "reranker"] as const;
+
 /** Only encrypted, or on this machine. Source code is sent to this address. */
 const isSafeUrl = (value: string): boolean => {
   const url = URL.parse(value);
-  return url !== null && !url.username && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+  return (
+    url !== null &&
+    !url.username &&
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+  );
 };
 
 export const PROFILES = ["economy", "balanced", "deep"] as const;
 export type Profile = (typeof PROFILES)[number];
+
+export const MAX_MODEL_CALLS = 500;
 
 /** Every key has a default, so an empty document is a valid configuration. */
 export const ConfigSchema = z.strictObject({
@@ -54,7 +63,10 @@ export const ConfigSchema = z.strictObject({
       /** Judge with another vendor when the action has its key. A provider or model written for a role wins. */
       "cross-vendor-judge": z.boolean().default(true),
       /** Address of the openai-compatible provider. */
-      "base-url": z.string().refine(isSafeUrl, "must be an https URL without credentials, or http on localhost").optional(),
+      "base-url": z
+        .string()
+        .refine(isSafeUrl, "must be an https URL without credentials, or http on localhost")
+        .optional(),
       generator: role("small", "low", 6000),
       "direct-reviewer": role("strong", "medium", 4000),
       adversary: role("small", "low", 3000),
@@ -76,11 +88,33 @@ export const ConfigSchema = z.strictObject({
     })
     .prefault({})
     .transform((models, ctx) => {
-      const settle = (name: string, { tier, ...r }: { tier: Tier; provider?: ProviderId | undefined; model?: string | undefined; effort: z.infer<typeof effort>; "max-output-tokens": number }) => {
+      const settle = (
+        name: string,
+        {
+          tier,
+          ...r
+        }: {
+          tier: Tier;
+          provider?: ProviderId | undefined;
+          model?: string | undefined;
+          effort: z.infer<typeof effort>;
+          "max-output-tokens": number;
+        },
+      ) => {
         const provider = r.provider ?? models.provider;
         const model = r.model ?? DEFAULT_MODELS[provider]?.[tier];
-        if (!model) ctx.addIssue({ code: "custom", path: [name, "model"], message: `the provider "${provider}" has no default model, so name one` });
-        if (provider === "openai-compatible" && !models["base-url"]) ctx.addIssue({ code: "custom", path: ["base-url"], message: 'the provider "openai-compatible" needs a base-url' });
+        if (!model)
+          ctx.addIssue({
+            code: "custom",
+            path: [name, "model"],
+            message: `the provider "${provider}" has no default model, so name one`,
+          });
+        if (provider === "openai-compatible" && !models["base-url"])
+          ctx.addIssue({
+            code: "custom",
+            path: ["base-url"],
+            message: 'the provider "openai-compatible" needs a base-url',
+          });
         return { ...r, provider, model: model ?? "" };
       };
       return {
@@ -95,11 +129,16 @@ export const ConfigSchema = z.strictObject({
     }),
   budget: z
     .strictObject({
-      "max-cost-usd": z.number().positive().max(25).default(0.15),
-      "max-model-calls": z.int().min(1).max(500).default(30),
+      "max-cost-usd": z.number().positive().max(25).default(2),
+      "max-model-calls": z
+        .int()
+        .min(1)
+        .max(MAX_MODEL_CALLS)
+        .default(300)
+        .describe("Unless it is written, it grows with max-cost-usd"),
       "max-concurrency": z.int().min(1).max(16).default(4),
-      "max-escalations": z.int().min(0).max(20).default(2),
-      "timeout-seconds": z.int().min(10).max(3600).default(420),
+      "max-escalations": z.int().min(0).max(20).default(5),
+      "timeout-seconds": z.int().min(10).max(3600).default(600),
       /** Discovery may not spend more than this share, so judging is always affordable. */
       "discovery-share": z.number().min(0.1).max(0.9).default(0.55),
     })
@@ -149,10 +188,7 @@ export const ConfigSchema = z.strictObject({
       documentation: z.boolean().default(false),
     })
     .prefault({}),
-  rules: z
-    .array(z.string())
-    .max(20)
-    .default(["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", ".github/review-rules.md"]),
+  rules: z.array(z.string()).max(20).default(["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", ".github/review-rules.md"]),
   paths: z
     .strictObject({
       exclude: z
@@ -197,7 +233,10 @@ export const ConfigSchema = z.strictObject({
       /** One list item per argument. {test} is the path of the test file. */
       command: z.array(z.string().min(1)).default([]),
       /** Where the test file goes. {id} is different for every finding. */
-      "test-path": z.string().refine(isRepositoryPath, "must be a relative path inside the repository").default("deep-review-{id}.test"),
+      "test-path": z
+        .string()
+        .refine(isRepositoryPath, "must be a relative path inside the repository")
+        .default("deep-review-{id}.test"),
       "timeout-seconds": z.int().min(1).max(900).default(120),
       "memory-mb": z.int().min(64).max(16_384).default(2048),
       "max-findings": z.int().min(1).max(5).default(2),
@@ -206,8 +245,10 @@ export const ConfigSchema = z.strictObject({
     .superRefine((r, ctx) => {
       if (!r.enabled) return;
       if (!r.image) ctx.addIssue({ code: "custom", path: ["image"], message: "is needed to run tests" });
-      if (!r.command.some((c) => c.includes("{test}"))) ctx.addIssue({ code: "custom", path: ["command"], message: "must contain {test}" });
-      if (!r["test-path"].includes("{id}")) ctx.addIssue({ code: "custom", path: ["test-path"], message: "must contain {id}" });
+      if (!r.command.some((c) => c.includes("{test}")))
+        ctx.addIssue({ code: "custom", path: ["command"], message: "must contain {test}" });
+      if (!r["test-path"].includes("{id}"))
+        ctx.addIssue({ code: "custom", path: ["test-path"], message: "must contain {id}" });
     }),
   observability: z
     .strictObject({

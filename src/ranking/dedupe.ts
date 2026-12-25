@@ -12,7 +12,11 @@ export interface Issue {
   text: string;
 }
 
-const NOISE = new Set("this that with from when then than have been will would could does into only also code change changed changes because without which there their value function method call calls called".split(" "));
+const NOISE = new Set(
+  "this that with from when then than have been will would could does into only also code change changed changes because without which there their value function method call calls called".split(
+    " ",
+  ),
+);
 
 const termSet = (text: string): Set<string> => new Set(terms(text).filter((t) => t.length > 3 && !NOISE.has(t)));
 
@@ -56,7 +60,13 @@ export function cluster<T>(items: T[], issue: (item: T) => Issue): T[][] {
  * Stays the same when lines move and when a model words the finding differently.
  * The root cause is represented by the anchored source line, not by prose.
  */
-export function fingerprint(f: { origin: string; category: Category; path: string; symbol: string; anchorText: string }): string {
+export function fingerprint(f: {
+  origin: string;
+  category: Category;
+  path: string;
+  symbol: string;
+  anchorText: string;
+}): string {
   const rule = f.origin === "llm" ? f.category : f.origin;
   return sha256([rule, f.path, f.symbol, f.anchorText.replace(/\s+/g, "")].join("\0")).slice(0, 32);
 }

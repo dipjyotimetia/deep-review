@@ -1,6 +1,6 @@
 import { readdir, rm } from "node:fs/promises";
 
-/** The bundle is committed, so that using the action installs nothing and runs no package scripts. */
+/** The bundle is part of every release tag, so that using the action installs nothing and runs no package scripts. */
 const outdir = process.argv[2] ?? "dist";
 await rm(outdir, { recursive: true, force: true });
 const result = await Bun.build({
@@ -14,7 +14,7 @@ if (!result.success) {
   for (const log of result.logs) console.error(log);
   process.exit(1);
 }
-// Bun writes the location of CommonJS modules into the bundle. It is different on every machine.
+// Bun writes the location of CommonJS modules into the bundle. It is different on every machine, and a release should be reproducible.
 const here = `${process.cwd()}/`;
 for (const name of (await readdir(outdir)).filter((n) => n.endsWith(".js"))) {
   const file = Bun.file(`${outdir}/${name}`);

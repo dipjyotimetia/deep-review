@@ -10,7 +10,7 @@ API keys are the better choice for a team. Vendors recommend them for automation
 | `codex` | ChatGPT | Trusted private automation. **Not for public repositories**, so Deep Review skips the review there. [Guide](https://learn.chatgpt.com/docs/auth/ci-cd-auth) |
 | `copilot` | GitHub Copilot | Made for GitHub Actions. [Guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions) |
 
-The defaults use many small requests. `profile: economy` uses less of a plan, but its limit can run out before a finding is judged, also in a small change. The summary then says that the review is incomplete.
+The defaults use many small requests. `profile: economy` uses less of a plan, but its limit can run out in a larger change. The summary then says that the review is incomplete.
 
 ## GitHub Copilot
 
@@ -67,6 +67,7 @@ steps:
 ## What is different
 
 - The report shows plan usage at API prices, separate from money spent. The budget limits both together.
+- When a plan covers every role, a review may use $1 worth with `economy`, $5 with `balanced` and $25 with `deep`, instead of $0.25, $2 and $10. Set `max-cost-usd` if that takes too much of your plan. As soon as one role uses an API key, the lower limits apply, because that part is billed.
 - Copilot does not report how long a prompt was, so that part is an estimate.
 - Each command has its own instructions, which are added to every prompt. Codex adds the most, about 12,000 tokens.
 - On your own machine, `bun src/cli.ts review --local --provider claude-code` uses the sign-in that the command already has.

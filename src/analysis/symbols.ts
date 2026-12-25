@@ -63,7 +63,7 @@ const DEFINITIONS: Record<string, Record<string, string>> = {
     record_declaration: "name",
   },
 };
-DEFINITIONS.tsx = DEFINITIONS.typescript!;
+DEFINITIONS["tsx"] = DEFINITIONS["typescript"]!;
 
 export async function extractSymbols(source: string, language: string): Promise<SymbolDef[]> {
   const parser = await parserFor(language);
@@ -151,7 +151,12 @@ function blockSymbols(source: string, language: string): SymbolDef[] {
     if (m) {
       const name = m[3] ? `${m[2]}.${m[3]}` : m[2]!;
       const parent = open.at(-1)?.def.qualified;
-      const def = { name, qualified: parent ? `${parent}.${name}` : name, kind: m[1]!, range: { start: i + 1, end: i + 1 } };
+      const def = {
+        name,
+        qualified: parent ? `${parent}.${name}` : name,
+        kind: m[1]!,
+        range: { start: i + 1, end: i + 1 },
+      };
       out.push(def);
       if (line.includes("{")) open.push({ def, depth });
     }

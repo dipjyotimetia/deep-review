@@ -370,13 +370,14 @@
       "type": "object",
       "properties": {
         "max-cost-usd": {
-          "default": 0.15,
+          "default": 2,
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 25
         },
         "max-model-calls": {
-          "default": 30,
+          "default": 300,
+          "description": "Unless it is written, it grows with max-cost-usd",
           "type": "integer",
           "minimum": 1,
           "maximum": 500
@@ -388,13 +389,13 @@
           "maximum": 16
         },
         "max-escalations": {
-          "default": 2,
+          "default": 5,
           "type": "integer",
           "minimum": 0,
           "maximum": 20
         },
         "timeout-seconds": {
-          "default": 420,
+          "default": 600,
           "type": "integer",
           "minimum": 10,
           "maximum": 3600

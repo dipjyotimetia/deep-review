@@ -1,6 +1,13 @@
 import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel, type GenerateContentConfig } from "@google/genai";
 import * as z from "zod/v4";
-import { ProviderError, statusError, type Effort, type ModelProvider, type ModelReply, type ModelRequest } from "./provider.ts";
+import {
+  ProviderError,
+  statusError,
+  type Effort,
+  type ModelProvider,
+  type ModelReply,
+  type ModelRequest,
+} from "./provider.ts";
 
 const REQUEST_TIMEOUT_MS = 120_000;
 /** Three levels, whatever the configuration asks for beyond them. */
@@ -17,7 +24,11 @@ export class GeminiProvider implements ModelProvider {
   private readonly client: GoogleGenAI;
 
   constructor(apiKey: string, baseUrl?: string) {
-    this.client = new GoogleGenAI({ apiKey, vertexai: false, httpOptions: { timeout: REQUEST_TIMEOUT_MS, ...(baseUrl ? { baseUrl } : {}) } });
+    this.client = new GoogleGenAI({
+      apiKey,
+      vertexai: false,
+      httpOptions: { timeout: REQUEST_TIMEOUT_MS, ...(baseUrl ? { baseUrl } : {}) },
+    });
   }
 
   async generate<T>(request: ModelRequest<T>, signal: AbortSignal): Promise<ModelReply> {
@@ -54,7 +65,11 @@ export class GeminiProvider implements ModelProvider {
   async countTokens<T>(request: ModelRequest<T>, signal: AbortSignal): Promise<number> {
     // The Gemini API counts contents only, so the instructions and schema go in as text.
     const contents = `${request.system}\n${JSON.stringify(z.toJSONSchema(request.schema))}\n${request.user}`;
-    const { totalTokens } = await this.client.models.countTokens({ model: request.model, contents, config: { abortSignal: signal } });
+    const { totalTokens } = await this.client.models.countTokens({
+      model: request.model,
+      contents,
+      config: { abortSignal: signal },
+    });
     if (!totalTokens) throw new ProviderError("No token count", "unbilled", false);
     return totalTokens;
   }

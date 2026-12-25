@@ -44,7 +44,11 @@ export class StandInProvider implements ModelProvider {
     const input = await this.countTokens(request);
     const { value, findings } = this.reply(request);
     const output = OUTPUT[request.task] + MORE_PER_FINDING * Math.max(0, findings - 1);
-    return { text: JSON.stringify(value), stop: "complete", usage: { input, output: Math.round(output * this.outputScale), cacheRead: 0, cacheWrite: 0 } };
+    return {
+      text: JSON.stringify(value),
+      stop: "complete",
+      usage: { input, output: Math.round(output * this.outputScale), cacheRead: 0, cacheWrite: 0 },
+    };
   }
 
   private reply({ task, user }: ModelRequest<unknown>): { value: unknown; findings: number } {
@@ -59,7 +63,9 @@ export class StandInProvider implements ModelProvider {
         return { value: { challenges: [], lookups: [] }, findings: 1 };
       case "judge":
       case "second-judge": {
-        const judgements = [...user.matchAll(/^Proposed finding (F-(\d+)):[\s\S]*?^Anchored at: (E-\d+)/gm)].map((m) => judgement(m[1]!, m[3]!, Number(m[2]) % 5 < ACCEPTED_OF_FIVE));
+        const judgements = [...user.matchAll(/^Proposed finding (F-(\d+)):[\s\S]*?^Anchored at: (E-\d+)/gm)].map((m) =>
+          judgement(m[1]!, m[3]!, Number(m[2]) % 5 < ACCEPTED_OF_FIVE),
+        );
         return { value: { judgements }, findings: judgements.length };
       }
       case "explain":
@@ -71,8 +77,8 @@ export class StandInProvider implements ModelProvider {
 
   /** Points at a real changed line, so that it passes every check that needs no model. */
   private propose(user: string): GeneratedFinding | null {
-    const lines = [...user.matchAll(/<evidence id="([^"]+)" kind="change"[^>]*>\n([\s\S]*?)\n<\/evidence>/g)].flatMap((item) =>
-      [...item[2]!.matchAll(/^ *\d+ \+ \| (.*\w{4}.*)$/gm)].map((m) => ({ id: item[1]!, quote: m[1]! })),
+    const lines = [...user.matchAll(/<evidence id="([^"]+)" kind="change"[^>]*>\n([\s\S]*?)\n<\/evidence>/g)].flatMap(
+      (item) => [...item[2]!.matchAll(/^ *\d+ \+ \| (.*\w{4}.*)$/gm)].map((m) => ({ id: item[1]!, quote: m[1]! })),
     );
     if (lines.length === 0) return null;
     const n = ++this.proposed;
@@ -124,9 +130,24 @@ export interface Replayed {
 }
 
 /** Reviews one commit of a repository's history. */
-export async function replay(repo: GitRepo, { sha, parent, lines }: { sha: string; parent: string; lines: number }, config: Config, provider: ModelProvider, signal: AbortSignal): Promise<Replayed> {
+export async function replay(
+  repo: GitRepo,
+  { sha, parent, lines }: { sha: string; parent: string; lines: number },
+  config: Config,
+  provider: ModelProvider,
+  signal: AbortSignal,
+): Promise<Replayed> {
   const result = await runPipeline({
-    snapshot: { repositoryId: 0, repository: "replay", pullRequest: 0, baseSha: parent, headSha: sha, mergeBaseSha: parent, configDigest: "", policyVersion: POLICY_VERSION },
+    snapshot: {
+      repositoryId: 0,
+      repository: "replay",
+      pullRequest: 0,
+      baseSha: parent,
+      headSha: sha,
+      mergeBaseSha: parent,
+      configDigest: "",
+      policyVersion: POLICY_VERSION,
+    },
     repo,
     config,
     rulesText: "",
@@ -138,7 +159,14 @@ export async function replay(repo: GitRepo, { sha, parent, lines }: { sha: strin
   });
   // Part of what a real review costs.
   await result.explain();
-  return { commit: sha, lines, complete: result.status === "complete", reasons: result.statusReasons, calls: result.budget.calls, costMicros: result.budget.spentMicros };
+  return {
+    commit: sha,
+    lines,
+    complete: result.status === "complete",
+    reasons: result.statusReasons,
+    calls: result.budget.calls,
+    costMicros: result.budget.spentMicros,
+  };
 }
 
 const SIZES = [
@@ -148,28 +176,52 @@ const SIZES = [
   { name: "500 and more", max: Infinity },
 ];
 
-export function bySize(rows: Replayed[]): { size: string; commits: number; incomplete: number; meanCostMicros: number; meanCalls: number }[] {
+export function bySize(
+  rows: Replayed[],
+): { size: string; commits: number; incomplete: number; meanCostMicros: number; meanCalls: number }[] {
   let from = 0;
   return SIZES.map(({ name, max }) => {
     const group = rows.filter((r) => r.lines >= from && r.lines <= max);
     from = max + 1;
-    const mean = (pick: (r: Replayed) => number) => (group.length === 0 ? 0 : group.reduce((n, r) => n + pick(r), 0) / group.length);
-    return { size: name, commits: group.length, incomplete: group.filter((r) => !r.complete).length, meanCostMicros: mean((r) => r.costMicros), meanCalls: mean((r) => r.calls) };
+    const mean = (pick: (r: Replayed) => number) =>
+      group.length === 0 ? 0 : group.reduce((n, r) => n + pick(r), 0) / group.length;
+    return {
+      size: name,
+      commits: group.length,
+      incomplete: group.filter((r) => !r.complete).length,
+      meanCostMicros: mean((r) => r.costMicros),
+      meanCalls: mean((r) => r.calls),
+    };
   });
 }
 
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|php|cs|kt|swift|scala|c|cc|cpp|h|hpp|sql|proto|tf)$/;
 
 /** The latest commits on the main line that changed code. A merge counts as one change. */
-export async function codeCommits(dir: string, limit: number): Promise<{ sha: string; parent: string; lines: number }[]> {
+export async function codeCommits(
+  dir: string,
+  limit: number,
+): Promise<{ sha: string; parent: string; lines: number }[]> {
   const out: { sha: string; parent: string; lines: number }[] = [];
-  const log = await git(dir, "log", "--first-parent", "--diff-merges=first-parent", "--numstat", "--format=commit %H %P", `--max-count=${limit * 5}`);
+  const log = await git(
+    dir,
+    "log",
+    "--first-parent",
+    "--diff-merges=first-parent",
+    "--numstat",
+    "--format=commit %H %P",
+    `--max-count=${limit * 5}`,
+  );
   for (const record of log.split(/^commit /m).slice(1)) {
     const [head, ...files] = record.split("\n").filter(Boolean);
     const [sha, parent] = head!.split(" ");
     const stats = files.map((f) => f.split("\t"));
     if (!sha || !parent || !stats.some((s) => CODE.test(s[2] ?? ""))) continue;
-    out.push({ sha, parent, lines: stats.reduce((n, [added, removed]) => n + (Number(added) || 0) + (Number(removed) || 0), 0) });
+    out.push({
+      sha,
+      parent,
+      lines: stats.reduce((n, [added, removed]) => n + (Number(added) || 0) + (Number(removed) || 0), 0),
+    });
     if (out.length === limit) break;
   }
   return out;

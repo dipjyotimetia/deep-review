@@ -20,14 +20,21 @@ export interface Argument {
 const MAX_ARGUMENT = 1500;
 const MIN_WORDS = 3;
 
-const WONT_FIX = /^(?:(?:we|i) )?(?:won'?t fix|wontfix|will not (?:fix|be fixed)|won'?t be fixed|not (?:fixing|going to fix)|(?:accepted|acceptable) risk|risk accepted)\b/;
-const REJECTED = /^(?:(?:this|that|it) is |(?:it|that)'?s )?(?:an? )?(?:false positive|not an? (?:bug|issue|problem|defect)|by design|intentional|intended|(?:works|working) as intended)\b/;
+const WONT_FIX =
+  /^(?:(?:we|i) )?(?:won'?t fix|wontfix|will not (?:fix|be fixed)|won'?t be fixed|not (?:fixing|going to fix)|(?:accepted|acceptable) risk|risk accepted)\b/;
+const REJECTED =
+  /^(?:(?:this|that|it) is |(?:it|that)'?s )?(?:an? )?(?:false positive|not an? (?:bug|issue|problem|defect)|by design|intentional|intended|(?:works|working) as intended)\b/;
 /** Agreement, or news about a fix. The code will show it. */
-const AGREEMENT = /^(?:ok(?:ay)?|yes|yep|thanks?|thank you|good (?:catch|find|point)|nice (?:catch|find)|agreed?|fixed|done|fixing|addressed|will (?:fix|do)|i'll fix|you'?re right)\b/;
+const AGREEMENT =
+  /^(?:ok(?:ay)?|yes|yep|thanks?|thank you|good (?:catch|find|point)|nice (?:catch|find)|agreed?|fixed|done|fixing|addressed|will (?:fix|do)|i'll fix|you'?re right)\b/;
 
 /** The first line that the author wrote, without quotes, mentions and emphasis. */
 function opening(text: string): string {
-  const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith(">")) ?? "";
+  const line =
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l !== "" && !l.startsWith(">")) ?? "";
   return line
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/^(?:@[\w[\]-]+[\s,:]*)+/, "")

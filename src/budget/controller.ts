@@ -58,7 +58,8 @@ export class BudgetController {
    * instead of nothing, so the caller has to look at the size of the reservation.
    */
   reserve(micros: number, phase: Phase, signal?: AbortSignal, minimum = micros): Promise<Reservation> {
-    if (!Number.isSafeInteger(micros) || micros < 0 || !Number.isSafeInteger(minimum) || minimum < 0) throw new Error("A reservation must be whole micro-dollars");
+    if (!Number.isSafeInteger(micros) || micros < 0 || !Number.isSafeInteger(minimum) || minimum < 0)
+      throw new Error("A reservation must be whole micro-dollars");
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason as Error);
       const waiter: Waiter = { micros, minimum: Math.min(minimum, micros), phase, resolve, reject };
@@ -133,7 +134,7 @@ export class BudgetController {
   }
 
   private pump(): void {
-    for (let i = 0; i < this.waiters.length; ) {
+    for (let i = 0; i < this.waiters.length;) {
       const w = this.waiters[i]!;
       w.micros = Math.max(w.minimum, Math.min(w.micros, this.left(w.phase)));
       const impossible = this.whyImpossible(w);

@@ -21,11 +21,30 @@ export function modelMatcher(provider: ModelProvider, config: Config): Matcher {
   return async (comments, defects, signal) => {
     if (comments.length === 0 || defects.length === 0) return new Map();
     const micros = 1_000_000;
-    const budget = new BudgetController({ maxCostMicros: micros, discoveryCostMicros: micros, maxModelCalls: 4, maxEscalations: 0, maxConcurrentCalls: 1 });
-    const gateway = new ModelGateway(provider, budget, new PriceTable(config.models.pricing), new Telemetry("error"), signal);
+    const budget = new BudgetController({
+      maxCostMicros: micros,
+      discoveryCostMicros: micros,
+      maxModelCalls: 4,
+      maxEscalations: 0,
+      maxConcurrentCalls: 1,
+    });
+    const gateway = new ModelGateway(
+      provider,
+      budget,
+      new PriceTable(config.models.pricing),
+      new Telemetry("error"),
+      signal,
+    );
     const list = (items: string[]) => items.map((text, i) => `[${i}] ${text}`).join("\n\n");
     const reply = await gateway.call(
-      { task: "match", ...roleSettings(config.models.judge), system: matchPrompt, cacheSystem: false, user: untrusted(`Comments:\n${list(comments)}\n\nConfirmed defects:\n${list(defects)}`), schema: MatchSchema },
+      {
+        task: "match",
+        ...roleSettings(config.models.judge),
+        system: matchPrompt,
+        cacheSystem: false,
+        user: untrusted(`Comments:\n${list(comments)}\n\nConfirmed defects:\n${list(defects)}`),
+        schema: MatchSchema,
+      },
       "judgement",
     );
     const out = new Map<number, number>();

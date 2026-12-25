@@ -63,12 +63,23 @@ export class ScriptedProvider implements ModelProvider {
 
   async generate<T>(request: ModelRequest<T>, signal: AbortSignal): Promise<ModelReply> {
     signal.throwIfAborted();
-    this.requests.push({ task: request.task, model: request.model, user: request.user, system: request.system, sharedPrefix: request.sharedPrefix ?? 0 });
+    this.requests.push({
+      task: request.task,
+      model: request.model,
+      user: request.user,
+      system: request.system,
+      sharedPrefix: request.sharedPrefix ?? 0,
+    });
     const text = JSON.stringify(this.reply(request));
     return {
       text,
       stop: "complete",
-      usage: { input: estimateTokens(request.system + request.user), output: estimateTokens(text), cacheRead: 0, cacheWrite: 0 },
+      usage: {
+        input: estimateTokens(request.system + request.user),
+        output: estimateTokens(text),
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
     };
   }
 
@@ -88,7 +99,11 @@ export class ScriptedProvider implements ModelProvider {
         const now = evidence.filter((e) => e.revision === "head");
         if (f?.recheck) return { ...f.recheck, supporting_evidence_ids: now.slice(0, 1).map((e) => e.id) };
         const gone = f !== undefined && now.length > 0 && !now.some((e) => e.text.includes(f.anchor.quote));
-        return { status: gone ? "fixed" : "present", supporting_evidence_ids: now.slice(0, 1).map((e) => e.id), reason: gone ? "The line was corrected." : "The line is still there." };
+        return {
+          status: gone ? "fixed" : "present",
+          supporting_evidence_ids: now.slice(0, 1).map((e) => e.id),
+          reason: gone ? "The line was corrected." : "The line is still there.",
+        };
       }
       case "match":
         return { matches: [] };
@@ -97,8 +112,19 @@ export class ScriptedProvider implements ModelProvider {
       case "explain": {
         // One stop for each place, and one that cites something it was never shown.
         const ids = evidence.map((e) => e.id);
-        const stop = (id: string) => ({ title: `Stop at ${id}`, evidence_ids: [id], explanation: "This is where the change continues.", check: "" });
-        return { overview: "The change does several things.", behaviour: [], stops: ["E-999", ...ids].map(stop), flow: ids.slice(1).map((to, i) => ({ from: ids[i], to, label: "calls" })), useful: true };
+        const stop = (id: string) => ({
+          title: `Stop at ${id}`,
+          evidence_ids: [id],
+          explanation: "This is where the change continues.",
+          check: "",
+        });
+        return {
+          overview: "The change does several things.",
+          behaviour: [],
+          stops: ["E-999", ...ids].map(stop),
+          flow: ids.slice(1).map((to, i) => ({ from: ids[i], to, label: "calls" })),
+          useful: true,
+        };
       }
       case "rerank":
         return { ordered_ids: [...request.user.matchAll(/^(F-\d+) \(/gm)].map((m) => m[1]), duplicates: [] };
@@ -115,7 +141,12 @@ export class ScriptedProvider implements ModelProvider {
     const f = this.findings.find((x) => section.includes(`Title: ${x.title}\n`));
     const anchor = /Anchored at: (E-\d+)/.exec(section)?.[1] ?? "E-000";
     const twin = f?.duplicateOf === "known" ? /^- (K-\d+):/m.exec(section)?.[1] : about(f?.duplicateOf);
-    const verdict = { ...DEFAULT_VERDICT, verified_severity: f?.severity ?? "low", supporting_evidence_ids: [anchor], ...((second && f?.secondVerdict) || f?.verdict) };
+    const verdict = {
+      ...DEFAULT_VERDICT,
+      verified_severity: f?.severity ?? "low",
+      supporting_evidence_ids: [anchor],
+      ...((second && f?.secondVerdict) || f?.verdict),
+    };
     const open = f?.asks?.find((a) => !evidence.some((e) => e.text.includes(a.shows)));
     return {
       finding_id: section.slice(0, 5),

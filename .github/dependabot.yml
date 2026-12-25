@@ -1,6 +1,5 @@
 version: 2
 updates:
-  # After a runtime dependency changes, run `bun run build` on the branch: CI checks that dist/ matches.
   - package-ecosystem: bun
     directory: /
     schedule:

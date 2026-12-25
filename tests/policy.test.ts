@@ -13,13 +13,70 @@ const config = parseConfig(null);
 
 describe("configuration", () => {
   test("profile values apply underneath what the repository wrote", () => {
-    expect(config.budget["max-cost-usd"]).toBe(0.15);
-    expect(parseConfig("review: {profile: economy}").budget["max-cost-usd"]).toBe(0.05);
+    expect(config.budget["max-cost-usd"]).toBe(2);
+    expect(parseConfig("review: {profile: economy}").budget["max-cost-usd"]).toBe(0.25);
     const c = parseConfig("review: {profile: deep}\nbudget: {max-cost-usd: 0.2}");
-    expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 80]);
+    expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 500]);
     expect(parseConfig("budget: {max-cost-usd: 0.2}", { maxCostUsd: 0.01 }).budget["max-cost-usd"]).toBe(0.01);
   });
-  test.each(["budget: {max-cost: 1}", "review: {profile: turbo}", "- a", "a: [", "budget: {max-cost-usd: -1}", "security: {execute-pr-code: true}"])("rejects %s", (yaml) => {
+  test("a larger budget comes with more calls, unless their number is written", () => {
+    const calls = (yaml: string, maxCostUsd?: number) =>
+      parseConfig(yaml, maxCostUsd === undefined ? {} : { maxCostUsd }).budget["max-model-calls"];
+    expect(calls("")).toBe(300);
+    expect(calls("budget: {max-cost-usd: 3}")).toBe(450);
+    expect(calls("review: {profile: economy}", 0.5)).toBe(160);
+    expect(calls("", 0.01)).toBe(300);
+    expect(calls("", 25)).toBe(500);
+    expect(calls("budget: {max-model-calls: 40}", 2)).toBe(40);
+  });
+  test("a plan gets a larger budget, but only when no role is billed", () => {
+    const cost = (yaml: string, overrides: Parameters<typeof parseConfig>[1] = {}) =>
+      parseConfig(yaml, overrides).budget["max-cost-usd"];
+    const all = (overrides?: Parameters<typeof parseConfig>[1]) =>
+      ["economy", "balanced", "deep"].map((profile) => cost("", { ...overrides, profile }));
+    expect(all()).toEqual([0.25, 2, 10]);
+    expect(all({ provider: "claude-code" })).toEqual([1, 5, 25]);
+    // The judge would run on the OpenAI key.
+    expect(all({ provider: "claude-code", withKey: ["openai"] })).toEqual([0.25, 2, 10]);
+    expect(cost("models: {provider: claude-code, judge: {provider: gemini}}")).toBe(2);
+    expect(cost("models: {provider: claude-code}\nbudget: {max-cost-usd: 1}")).toBe(1);
+    expect(cost("models: {provider: claude-code}", { maxCostUsd: 3 })).toBe(3);
+  });
+  test("the largest model gives the second opinion when the budget can pay for it", () => {
+    const models = (yaml: string, overrides: Parameters<typeof parseConfig>[1] = {}) => {
+      const { generator, judge, escalation } = parseConfig(yaml, overrides).models;
+      return [generator.model, judge.model, escalation.model];
+    };
+    const deep = "review: {profile: deep}";
+    expect(models("", { maxCostUsd: 1 })).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-6"]);
+    expect(models("")[2]).toBe("claude-opus-5-6");
+    expect(models(deep)).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]);
+    expect(models(deep, { provider: "openai" })).toEqual(["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]);
+    expect(models("", { provider: "claude-code" })[2]).toBe("claude-opus-5-6");
+    expect(models(deep, { maxCostUsd: 0.5 })[2]).toBe("claude-sonnet-5-6");
+    expect(models("", { maxCostUsd: 2, withKey: ["anthropic", "openai", "gemini"] })).toEqual([
+      "claude-haiku-5-5",
+      "gpt-6.2-sol",
+      "gemini-4-argon",
+    ]);
+    expect(models(`${deep}\nmodels: {escalation: {model: claude-opus-5-5}}`)[2]).toBe("claude-opus-5-5");
+    expect(models(deep, { provider: "copilot" })[2]).toBe("claude-sonnet-5.5");
+  });
+  test.each(["models: 3", "models: {escalation: 3}", "budget: 3", "models: {provider: 3}"])(
+    "reports the mistake in %s",
+    (yaml) => {
+      expect(() => parseConfig(yaml)).toThrow("Invalid configuration");
+      expect(() => parseConfig(yaml, { profile: "deep" })).toThrow("Invalid configuration");
+    },
+  );
+  test.each([
+    "budget: {max-cost: 1}",
+    "review: {profile: turbo}",
+    "- a",
+    "a: [",
+    "budget: {max-cost-usd: -1}",
+    "security: {execute-pr-code: true}",
+  ])("rejects %s", (yaml) => {
     expect(() => parseConfig(yaml)).toThrow();
   });
   test("the digest follows meaning, not key order, and includes the rules", () => {
@@ -43,15 +100,35 @@ describe("publication policy", () => {
     ["score", { verified_severity: "low" as const }],
     ["judge", { verdict: "abstain" as const }],
   ])("gate %s holds whatever the other scores are", (gate, over) => {
-    const perfect = { technical_correctness: 100, evidence_sufficiency: 100, actionability: 100, regression_relevance: 100 };
-    expect(applyPolicy(finding({ verdict: verdict({ ...perfect, ...over }) }), config)).toMatchObject({ ok: false, gate });
+    const perfect = {
+      technical_correctness: 100,
+      evidence_sufficiency: 100,
+      actionability: 100,
+      regression_relevance: 100,
+    };
+    expect(applyPolicy(finding({ verdict: verdict({ ...perfect, ...over }) }), config)).toMatchObject({
+      ok: false,
+      gate,
+    });
   });
   test("nothing below E3 and nothing without a judge", () => {
     expect(applyPolicy(finding({ evidenceLevel: "E2" }), config)).toMatchObject({ ok: false, gate: "evidence-level" });
     expect(applyPolicy(finding({ judgements: 0 }), config)).toMatchObject({ ok: false, gate: "judge" });
   });
   test("the quality score uses the published weights", () => {
-    expect(qualityScore(finding({ verdict: verdict({ evidence_sufficiency: 95, technical_correctness: 95, regression_relevance: 100, actionability: 90, verified_severity: "high" }) }))).toBe(93.3);
+    expect(
+      qualityScore(
+        finding({
+          verdict: verdict({
+            evidence_sufficiency: 95,
+            technical_correctness: 95,
+            regression_relevance: 100,
+            actionability: 90,
+            verified_severity: "high",
+          }),
+        }),
+      ),
+    ).toBe(93.3);
   });
   test("limits per file and per review, except for critical findings", () => {
     const many = Array.from({ length: 6 }, (_, i) => finding({ id: `F-${i}` }));
@@ -69,7 +146,17 @@ describe("publication policy", () => {
 
 describe("duplicates", () => {
   const at = (line: number, title: string, claim: string, over = {}) =>
-    issueOf(finding({ title, claim, rootCause: claim, anchor: { path: "pay.go", line, side: "RIGHT", text: "" }, symbol: "Pay", category: "reliability", ...over }));
+    issueOf(
+      finding({
+        title,
+        claim,
+        rootCause: claim,
+        anchor: { path: "pay.go", line, side: "RIGHT", text: "" },
+        symbol: "Pay",
+        category: "reliability",
+        ...over,
+      }),
+    );
   test("different wordings of one root cause are one issue", () => {
     const a = at(12, "Retry can duplicate payment", "The retry submits the payment again without the idempotency key.");
     const b = at(12, "Missing idempotency key", "The payment has no idempotency key.");
@@ -77,7 +164,12 @@ describe("duplicates", () => {
     expect(cluster([a, b, c], (x) => x)).toHaveLength(1);
   });
   test("different defects in one function stay apart", () => {
-    expect(sameIssue(at(12, "Missing idempotency key", "The payment has no idempotency key."), at(30, "Response body leaks", "The response body is never closed."))).toBe(false);
+    expect(
+      sameIssue(
+        at(12, "Missing idempotency key", "The payment has no idempotency key."),
+        at(30, "Response body leaks", "The response body is never closed."),
+      ),
+    ).toBe(false);
   });
   test("the fingerprint ignores line numbers, indentation and wording", () => {
     const f = { origin: "llm", category: "correctness" as const, path: "a", symbol: "s", anchorText: "  return x" };
@@ -89,17 +181,38 @@ describe("duplicates", () => {
     const ids = (r: { kept: { id: string }[] }) => r.kept.map((f) => f.id);
     expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "C"], duplicates: [] }))).toEqual(["C", "B", "A"]);
     expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "X"], duplicates: [] }))).toEqual(["C", "A", "B"]);
-    expect(ids(applyRerank([c, a, b], { ordered_ids: ["C", "A", "B"], duplicates: [{ id: "C", duplicate_of: "A" }, { id: "B", duplicate_of: "A" }, { id: "A", duplicate_of: "B" }] }))).toEqual(["C", "A"]);
+    expect(
+      ids(
+        applyRerank([c, a, b], {
+          ordered_ids: ["C", "A", "B"],
+          duplicates: [
+            { id: "C", duplicate_of: "A" },
+            { id: "B", duplicate_of: "A" },
+            { id: "A", duplicate_of: "B" },
+          ],
+        }),
+      ),
+    ).toEqual(["C", "A"]);
   });
 });
 
 describe("untrusted text in comments", () => {
   test("no HTML, links, images, mentions or issue references", () => {
-    const out = safeMarkdown("<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test");
+    const out = safeMarkdown(
+      "<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test",
+    );
     expect(out).not.toMatch(/<|https?:|www\.|@org|#12|\]\(/);
   });
   test("no link gets through as a definition or inside another one", () => {
-    for (const s of ["[x]: //evil.test\n\n[x]", "> [x]: //evil.test\n\n[x]", "[`x`]: //evil.test\n\n[`x`]", "[a[b]](//evil.test)", "[a [b] c](//evil.test)", "[a\\]b](//evil.test)", "![a[b]](//evil.test)"]) {
+    for (const s of [
+      "[x]: //evil.test\n\n[x]",
+      "> [x]: //evil.test\n\n[x]",
+      "[`x`]: //evil.test\n\n[`x`]",
+      "[a[b]](//evil.test)",
+      "[a [b] c](//evil.test)",
+      "[a\\]b](//evil.test)",
+      "![a[b]](//evil.test)",
+    ]) {
       expect(Bun.markdown.html(safeMarkdown(s))).not.toMatch(/<a |<img/);
     }
   });

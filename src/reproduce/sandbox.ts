@@ -32,7 +32,14 @@ export async function runPlan(plan: Plan, repo: GitRepo, signal: AbortSignal, lo
   return { version: 1, plan: planDigest(plan), results };
 }
 
-async function runOnce(plan: Plan, test: Plan["tests"][number], revision: "base" | "head", repo: GitRepo, signal: AbortSignal, log: Log): Promise<RunOutcome> {
+async function runOnce(
+  plan: Plan,
+  test: Plan["tests"][number],
+  revision: "base" | "head",
+  repo: GitRepo,
+  signal: AbortSignal,
+  log: Log,
+): Promise<RunOutcome> {
   const dir = await mkdtemp(join(tmpdir(), "deep-review-sandbox-"));
   const name = `deep-review-${crypto.randomUUID()}`;
   const label = `${test.path} on ${revision}`;
@@ -45,13 +52,16 @@ async function runOnce(plan: Plan, test: Plan["tests"][number], revision: "base"
     // The container's user is not the owner.
     await chmod(dir, 0o755);
     const timeout = AbortSignal.timeout(plan.timeoutSeconds * 1000);
-    const proc = Bun.spawn(["docker", ...sandboxArgs(plan, dir, name), ...plan.command.map((a) => a.replaceAll("{test}", test.path))], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      signal: AbortSignal.any([signal, timeout]),
-      killSignal: "SIGKILL",
-    });
+    const proc = Bun.spawn(
+      ["docker", ...sandboxArgs(plan, dir, name), ...plan.command.map((a) => a.replaceAll("{test}", test.path))],
+      {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        signal: AbortSignal.any([signal, timeout]),
+        killSignal: "SIGKILL",
+      },
+    );
     const [stdout, stderr, code] = await Promise.all([head(proc.stdout), head(proc.stderr), proc.exited]);
     log(`${label}: ${timeout.aborted ? "timed out" : `exit code ${code}`}\n${stdout}${stderr}\n`);
     if (signal.aborted) throw new Error("Cancelled");
