@@ -1,0 +1,96 @@
+import type { BudgetController } from "../budget/controller.ts";
+import type { FindingRecord, ReviewSnapshot, ReviewStatus, Severity } from "../contracts.ts";
+import type { Coverage, PipelineResult } from "../orchestrator/pipeline.ts";
+import { ENGINE_VERSION } from "../version.ts";
+import type { Telemetry } from "./telemetry.ts";
+
+/** Locations only. The report never holds source code, prompts or credentials. */
+export type EvidenceStoreView = (id: string) => { path: string; lines: string; revision: string } | null;
+
+export interface ReviewReport {
+  schemaVersion: 1;
+  engineVersion: string;
+  status: ReviewStatus;
+  statusReasons: string[];
+  snapshot: ReviewSnapshot | null;
+  startedAt: string;
+  durationMs: number;
+  costMicros: number;
+  coverage: Coverage | null;
+  findings: {
+    discovered: number;
+    rejected: number;
+    abstained: number;
+    duplicates: number;
+    alreadyReported: number;
+    published: number;
+    overflow: number;
+    bySeverity: Record<Severity, number>;
+  } | null;
+  budget: BudgetController["state"] | null;
+  models: Telemetry["models"];
+  metrics: Record<string, number>;
+  stages: Telemetry["spans"];
+  records: FindingRecord[];
+}
+
+export function buildReport(
+  status: ReviewStatus,
+  reasons: string[],
+  telemetry: Telemetry,
+  snapshot: ReviewSnapshot | null = null,
+  result: PipelineResult | null = null,
+): ReviewReport {
+  const durationMs = Date.now() - telemetry.startedAt;
+  const costMicros = result?.budget.spentMicros ?? 0;
+  const count = (test: (r: FindingRecord) => boolean) => result?.records.filter(test).length ?? 0;
+  const published = result?.publish.length ?? 0;
+  return {
+    schemaVersion: 1,
+    engineVersion: ENGINE_VERSION,
+    status,
+    statusReasons: reasons,
+    snapshot,
+    startedAt: new Date(telemetry.startedAt).toISOString(),
+    durationMs,
+    costMicros,
+    coverage: result?.coverage ?? null,
+    findings: result && {
+      discovered: result.records.length,
+      rejected: count((r) => r.outcome === "rejected" || r.outcome === "suppressed"),
+      abstained: count((r) => r.outcome === "abstained"),
+      duplicates: count((r) => r.outcome === "duplicate" && r.gate !== "already-reported"),
+      alreadyReported: count((r) => r.gate === "already-reported"),
+      published,
+      overflow: result.overflow.length,
+      bySeverity: {
+        critical: result.publish.filter((f) => f.finalSeverity === "critical").length,
+        high: result.publish.filter((f) => f.finalSeverity === "high").length,
+        medium: result.publish.filter((f) => f.finalSeverity === "medium").length,
+        low: result.publish.filter((f) => f.finalSeverity === "low").length,
+      },
+    },
+    budget: result?.budget ?? null,
+    models: telemetry.models,
+    metrics: {
+      ...telemetry.counters,
+      review_runs_total: 1,
+      review_partial_total: status === "partial" ? 1 : 0,
+      review_duration_seconds: durationMs / 1000,
+      review_llm_cost_usd_total: costMicros / 1_000_000,
+      ...(published > 0 ? { review_cost_per_published_finding: costMicros / 1_000_000 / published } : {}),
+    },
+    stages: telemetry.spans,
+    records: result?.records ?? [],
+  };
+}
+
+export const evidenceView =
+  (records: FindingRecord[]): EvidenceStoreView =>
+  (id) => {
+    for (const r of records) {
+      const e = r.evidence.find((x) => x.id === id);
+      if (e) return e;
+    }
+    return null;
+  };

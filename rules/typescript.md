@@ -1,0 +1,5 @@
+- A promise that is not awaited, returned or caught, so its rejection is lost or the order is wrong.
+- `await` inside `forEach`, or `Promise.all` where one failure leaves the others running.
+- `||` where 0, "" or false is a valid value and `??` was meant.
+- Non-null assertions and `as` casts that hide a value that can be undefined at runtime.
+- State read before an `await` and used after it although another request can have changed it.

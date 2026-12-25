@@ -1,0 +1,196 @@
+import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as z from "zod/v4";
+import { configDigest, parseConfig } from "../config/load.ts";
+import type { Config } from "../config/schema.ts";
+import { GitRepo } from "../git/repo.ts";
+import type { ModelProvider } from "../models/provider.ts";
+import { FULL_PIPELINE, runPipeline, type Features, type PipelineResult } from "../orchestrator/pipeline.ts";
+import { Telemetry } from "../telemetry/telemetry.ts";
+import { POLICY_VERSION } from "../version.ts";
+import type { ScriptedFinding } from "./scripted.ts";
+
+const CaseSchema = z.object({
+  description: z.string(),
+  tags: z.array(z.string()).default([]),
+  pullRequest: z.object({ title: z.string(), body: z.string().default("") }),
+  /** Reference defects. An empty list means that the change is clean. */
+  defects: z.array(
+    z.object({
+      path: z.string(),
+      side: z.enum(["LEFT", "RIGHT"]).default("RIGHT"),
+      lines: z.tuple([z.int(), z.int()]),
+      severity: z.enum(["critical", "high", "medium", "low"]),
+      note: z.string(),
+    }),
+  ),
+  scripted: z.array(z.custom<ScriptedFinding>()).default([]),
+});
+export type EvalCase = z.infer<typeof CaseSchema> & { id: string; dir: string };
+
+export async function loadCases(dataset: string): Promise<EvalCase[]> {
+  const out: EvalCase[] = [];
+  for (const entry of (await readdir(dataset, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+    const dir = join(dataset, entry.name);
+    const file = Bun.file(join(dir, "case.json"));
+    if (entry.isDirectory() && (await file.exists())) out.push({ ...CaseSchema.parse(await file.json()), id: entry.name, dir });
+  }
+  if (out.length === 0) throw new Error(`No cases found in ${dataset}`);
+  return out;
+}
+
+/** One step per architectural claim, so each stage has to earn its cost. */
+export const EXPERIMENTS = {
+  baseline: { features: { context: false, verification: false, judge: false, directReview: false }, config: {} },
+  context: { features: { context: true, verification: false, judge: false, directReview: false }, config: {} },
+  verified: { features: { context: true, verification: true, judge: false, directReview: false }, config: {} },
+  judged: { features: { directReview: false }, config: { counterexamples: "off", "second-judge": "off" } },
+  adversarial: { features: { directReview: false }, config: {} },
+  full: { features: {}, config: {} },
+  /** The comparison that matters: one pass of the strong model with the same context. */
+  "single-strong": { features: { verification: false, judge: false, directReview: false, discovery: "direct-reviewer" }, config: {} },
+} as const satisfies Record<string, { features: Partial<Features>; config: Partial<Config["verification"]> }>;
+export type Experiment = keyof typeof EXPERIMENTS;
+
+export async function git(cwd: string, ...args: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", "-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`git ${args[0]}: ${err}`);
+  return out.trim();
+}
+
+/** Builds a two-commit repository from the case's base/ and head/ directories. */
+export async function materialise(dir: string): Promise<{ path: string; base: string; head: string }> {
+  const path = await mkdtemp(join(tmpdir(), "deep-review-case-"));
+  await git(path, "init", "-q", "-b", "main");
+  const commit = async (from: string) => {
+    for (const name of await readdir(path)) if (name !== ".git") await rm(join(path, name), { recursive: true });
+    await cp(join(dir, from), path, { recursive: true });
+    await git(path, "add", "-A", "-f");
+    await git(path, "commit", "-q", "--allow-empty", "-m", from);
+    return git(path, "rev-parse", "HEAD");
+  };
+  return { path, base: await commit("base"), head: await commit("head") };
+}
+
+export interface CaseResult {
+  id: string;
+  clean: boolean;
+  status: PipelineResult["status"];
+  truePositives: number;
+  falsePositives: number;
+  missed: { severity: string; note: string }[];
+  defects: number;
+  highSeverityDefects: number;
+  /** Published findings that point at nothing real. Only possible with verification turned off. */
+  invalidReferences: number;
+  published: { title: string; location: string; matched: boolean }[];
+  costMicros: number;
+  durationMs: number;
+  overruns: number;
+}
+
+export async function runCase(c: EvalCase, experiment: Experiment, provider: ModelProvider, configYaml: string | null, signal: AbortSignal): Promise<CaseResult & { result: PipelineResult }> {
+  const work = await materialise(c.dir);
+  const telemetry = new Telemetry("error");
+  try {
+    const setup: { features: Partial<Features>; config: Partial<Config["verification"]> } = EXPERIMENTS[experiment];
+    const config = parseConfig(configYaml);
+    Object.assign(config.verification, setup.config);
+    const result = await runPipeline({
+      snapshot: {
+        repositoryId: 0,
+        repository: `eval/${c.id}`,
+        pullRequest: 0,
+        baseSha: work.base,
+        headSha: work.head,
+        mergeBaseSha: work.base,
+        configDigest: configDigest(config, ""),
+        policyVersion: POLICY_VERSION,
+      },
+      repo: await GitRepo.local(work.path, signal),
+      config,
+      rulesText: "",
+      provider,
+      telemetry,
+      signal,
+      pullRequest: c.pullRequest,
+      features: { ...FULL_PIPELINE, ...setup.features },
+    });
+    return { ...score(c, result), durationMs: Date.now() - telemetry.startedAt, result };
+  } finally {
+    await rm(work.path, { recursive: true, force: true });
+  }
+}
+
+/** A comment within two lines of a reference defect counts as finding it. Every defect can be found once. */
+const TOLERANCE = 2;
+const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
+
+function score(c: EvalCase, result: PipelineResult): Omit<CaseResult, "durationMs"> {
+  const open = [...c.defects];
+  const published: CaseResult["published"] = [];
+  for (const f of [...result.publish, ...result.overflow]) {
+    const at = open.findIndex(
+      (d) => d.path === f.anchor.path && d.side === f.anchor.side && f.anchor.line >= d.lines[0] - TOLERANCE && f.anchor.line <= d.lines[1] + TOLERANCE,
+    );
+    if (at >= 0) open.splice(at, 1);
+    published.push({ title: f.title, location: `${f.anchor.path}:${f.anchor.line}`, matched: at >= 0 });
+  }
+  return {
+    id: c.id,
+    clean: c.defects.length === 0,
+    status: result.status,
+    truePositives: published.filter((p) => p.matched).length,
+    falsePositives: published.filter((p) => !p.matched).length,
+    missed: open.map((d) => ({ severity: d.severity, note: d.note })),
+    defects: c.defects.length,
+    highSeverityDefects: c.defects.filter((d) => isHigh(d.severity)).length,
+    invalidReferences: [...result.publish, ...result.overflow].filter((f) => f.anchor.line === 0).length,
+    published,
+    costMicros: result.budget.spentMicros,
+    overruns: result.budget.reservationOverruns,
+  };
+}
+
+export interface Metrics {
+  cases: number;
+  precision: number | null;
+  recall: number | null;
+  highSeverityRecall: number | null;
+  f05: number | null;
+  cleanWithoutFindings: number | null;
+  invalidReferences: number;
+  incompleteCases: number;
+  medianCostMicros: number;
+  p95DurationMs: number;
+  reservationOverruns: number;
+}
+
+const ratio = (a: number, b: number): number | null => (b === 0 ? null : a / b);
+const quantile = (values: number[], q: number): number => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
+
+/** Ratios with nothing to divide by are null. A reviewer that publishes nothing has no precision, not a perfect one. */
+export function summarise(results: CaseResult[]): Metrics {
+  const sum = (pick: (r: CaseResult) => number) => results.reduce((n, r) => n + pick(r), 0);
+  const tp = sum((r) => r.truePositives);
+  const precision = ratio(tp, tp + sum((r) => r.falsePositives));
+  const recall = ratio(tp, sum((r) => r.defects));
+  const high = sum((r) => r.highSeverityDefects);
+  const missedHigh = sum((r) => r.missed.filter((m) => isHigh(m.severity)).length);
+  const clean = results.filter((r) => r.clean);
+  return {
+    cases: results.length,
+    precision,
+    recall,
+    highSeverityRecall: ratio(high - missedHigh, high),
+    f05: precision === null || recall === null ? null : precision + recall === 0 ? 0 : (1.25 * precision * recall) / (0.25 * precision + recall),
+    cleanWithoutFindings: ratio(clean.filter((r) => r.falsePositives === 0).length, clean.length),
+    invalidReferences: sum((r) => r.invalidReferences),
+    incompleteCases: results.filter((r) => r.status !== "complete").length,
+    medianCostMicros: quantile(results.map((r) => r.costMicros), 0.5),
+    p95DurationMs: quantile(results.map((r) => r.durationMs), 0.95),
+    reservationOverruns: sum((r) => r.overruns),
+  };
+}

@@ -1,0 +1,56 @@
+{
+  "description": "forEach does not wait for the async callback, so the import reports success too early.",
+  "tags": [
+    "typescript",
+    "static-rule"
+  ],
+  "pullRequest": {
+    "title": "Import users in a batch",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "src/import.ts",
+      "side": "RIGHT",
+      "lines": [
+        4,
+        4
+      ],
+      "severity": "high",
+      "note": "forEach with async callback"
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Import finishes before the users are saved",
+      "claim": "The async callback passed to forEach is not awaited, so importUsers returns before save has finished and rejections are lost.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "src/import.ts",
+        "quote": "  users.forEach(async (user) => {"
+      },
+      "symbols": [
+        "importUsers",
+        "save"
+      ],
+      "verdict": {
+        "verified_severity": "high"
+      }
+    },
+    {
+      "title": "forEach does not wait for async callbacks",
+      "claim": "unused",
+      "category": "correctness",
+      "severity": "medium",
+      "by": "direct-review",
+      "anchor": {
+        "path": "none",
+        "quote": ""
+      },
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

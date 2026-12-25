@@ -1,0 +1,3 @@
+- Spans that are started and not ended on every path, including errors.
+- Context that is not passed on, so child spans lose their parent.
+- Metric attributes with unbounded values such as user IDs or raw URLs.

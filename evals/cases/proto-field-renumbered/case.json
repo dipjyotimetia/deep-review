@@ -1,0 +1,24 @@
+{
+  "description": "Two field numbers were swapped, which breaks stored and in-flight messages.",
+  "tags": [
+    "protobuf",
+    "static-proof"
+  ],
+  "pullRequest": {
+    "title": "Reorder order fields",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "proto/orders.proto",
+      "side": "RIGHT",
+      "lines": [
+        7,
+        7
+      ],
+      "severity": "high",
+      "note": "Field number changed"
+    }
+  ],
+  "scripted": []
+}

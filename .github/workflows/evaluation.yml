@@ -1,0 +1,31 @@
+name: Evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: Pipeline variant, or "all" for the ablation study
+        type: choice
+        options: [full, all, baseline, context, verified, judged, adversarial, single-strong]
+        default: full
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run eval --provider anthropic --experiment "$EXPERIMENT"
+        env:
+          EXPERIMENT: ${{ inputs.experiment }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evaluation
+          path: evals/reports/*.json

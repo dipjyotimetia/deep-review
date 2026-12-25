@@ -1,0 +1,3 @@
+- Background work after the response is sent. The CPU can be throttled as soon as the request ends.
+- State kept in memory or on local disk that another instance, or the next one, will not have.
+- A server that does not listen on `PORT` or does not handle SIGTERM.

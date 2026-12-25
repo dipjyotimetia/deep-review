@@ -1,0 +1,4 @@
+- `unsafe` blocks whose invariant is not upheld by the callers shown.
+- `unwrap` or `expect` on input that comes from outside the program.
+- A lock guard held across `.await`.
+- Integer casts with `as` that truncate or change sign.

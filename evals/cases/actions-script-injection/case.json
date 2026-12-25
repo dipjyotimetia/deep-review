@@ -1,0 +1,39 @@
+{
+  "description": "An issue title is expanded inside a shell script.",
+  "tags": [
+    "github-actions",
+    "static-rule"
+  ],
+  "pullRequest": {
+    "title": "Log issue titles",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": ".github/workflows/greet.yml",
+      "side": "RIGHT",
+      "lines": [
+        12,
+        12
+      ],
+      "severity": "critical",
+      "note": "Script injection"
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Untrusted input expanded in a workflow script",
+      "claim": "unused",
+      "category": "security",
+      "severity": "critical",
+      "by": "direct-review",
+      "anchor": {
+        "path": "none",
+        "quote": ""
+      },
+      "verdict": {
+        "verified_severity": "critical"
+      }
+    }
+  ]
+}

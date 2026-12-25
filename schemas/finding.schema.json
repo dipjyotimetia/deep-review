@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "correctness",
+              "security",
+              "concurrency",
+              "reliability",
+              "data-integrity",
+              "api-compatibility",
+              "performance",
+              "test-regressions",
+              "style",
+              "documentation"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "Specific defect in under 12 words"
+          },
+          "claim": {
+            "type": "string",
+            "description": "What goes wrong, stated as a fact that the evidence can confirm or refute"
+          },
+          "trigger_condition": {
+            "type": "string",
+            "description": "Concrete input, state or timing that makes it happen"
+          },
+          "impact": {
+            "type": "string",
+            "description": "Observable consequence"
+          },
+          "root_cause": {
+            "type": "string",
+            "description": "Which changed code causes it, and why"
+          },
+          "anchor_evidence_id": {
+            "type": "string",
+            "description": "ID of the evidence item containing the defective line"
+          },
+          "anchor_quote": {
+            "type": "string",
+            "description": "The single most relevant changed source line, copied exactly, without its line number"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every evidence ID the claim relies on"
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Functions, types and variables the claim names, exactly as written in the code"
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Anything the claim needs that the evidence does not show"
+          },
+          "remediation": {
+            "type": "string",
+            "description": "The smallest fix, in one or two sentences"
+          }
+        },
+        "required": [
+          "category",
+          "severity",
+          "title",
+          "claim",
+          "trigger_condition",
+          "impact",
+          "root_cause",
+          "anchor_evidence_id",
+          "anchor_quote",
+          "evidence_ids",
+          "symbols",
+          "assumptions",
+          "remediation"
+        ]
+      }
+    }
+  },
+  "required": [
+    "findings"
+  ]
+}

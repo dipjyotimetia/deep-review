@@ -1,0 +1,5 @@
+- Read-modify-write without a row lock, a conditional update or a suitable isolation level loses updates.
+- `ALTER TABLE` and `CREATE INDEX` can block a busy table. Check for `CONCURRENTLY` and lock timeouts.
+- External calls inside a transaction hold locks while they wait.
+- `NOT IN` with a subquery that can return NULL matches nothing.
+- A migration has to work with the application version that is still running during the deploy.

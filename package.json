@@ -1,0 +1,42 @@
+{
+  "name": "deep-review",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@actions/core": "^3.0.1",
+    "@actions/github": "^9.1.1",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "picomatch": "^4.0.7",
+    "web-tree-sitter": "^0.27.3",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/picomatch": "^4.0.3",
+    "tree-sitter-go": "^0.25.0",
+    "tree-sitter-java": "^0.23.5",
+    "tree-sitter-javascript": "^0.25.0",
+    "tree-sitter-python": "^0.25.0",
+    "tree-sitter-rust": "^0.24.0",
+    "tree-sitter-typescript": "^0.23.2",
+    "typescript": "^7.1.2"
+  },
+  "description": "Evidence-grounded AI code review for GitHub Actions",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "bin": {
+    "reviewer": "./src/cli.ts"
+  },
+  "scripts": {
+    "reviewer": "bun src/cli.ts",
+    "build": "bun scripts/build.ts",
+    "schemas": "bun scripts/schemas.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "eval": "bun src/cli.ts evaluate",
+    "check": "bun run typecheck && bun test && bun run eval --provider scripted"
+  }
+}

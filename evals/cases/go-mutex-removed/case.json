@@ -1,0 +1,46 @@
+{
+  "description": "The lock around a shared map was removed while other goroutines still write to it.",
+  "tags": [
+    "go",
+    "concurrency"
+  ],
+  "pullRequest": {
+    "title": "Speed up counter reads",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "counter/counter.go",
+      "side": "LEFT",
+      "lines": [
+        14,
+        14
+      ],
+      "severity": "high",
+      "note": "Unsynchronised map access"
+    }
+  ],
+  "scripted": [
+    {
+      "by": "direct-review",
+      "title": "Concurrent map access without the lock",
+      "claim": "Add writes to c.counts without holding c.mu, while Snapshot reads the map under the lock in another goroutine.",
+      "category": "concurrency",
+      "severity": "high",
+      "trigger": "Add and Snapshot run at the same time.",
+      "impact": "The Go runtime stops the process with a concurrent map error.",
+      "anchor": {
+        "path": "counter/counter.go",
+        "quote": "\tc.mu.Lock()",
+        "revision": "base"
+      },
+      "symbols": [
+        "Add",
+        "Snapshot"
+      ],
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

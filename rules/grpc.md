@@ -1,0 +1,4 @@
+- Changing or reusing a protobuf field number, or changing a field type, breaks readers of the old schema. Removed fields need `reserved`.
+- Calls need a deadline, and the incoming context should be passed on.
+- Retrying a call that is not idempotent can repeat its effect.
+- Errors returned without a status code reach the client as UNKNOWN.

@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=../schemas/config.schema.json
+version: 1
+review:
+  profile: balanced

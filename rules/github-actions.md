@@ -1,0 +1,4 @@
+- `pull_request_target` or `workflow_run` jobs that check out and run code from the pull request.
+- `${{ github.event.* }}` or `${{ github.head_ref }}` expanded inside `run`.
+- Permissions that are broader than the job needs, and secrets available to steps that run untrusted code.
+- Third-party actions referenced by a tag or branch instead of a commit SHA.

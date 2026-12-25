@@ -1,0 +1,59 @@
+{
+  "description": "The retry path drops the idempotency key, so a timeout can charge twice.",
+  "tags": [
+    "go",
+    "money",
+    "cross-file"
+  ],
+  "pullRequest": {
+    "title": "Retry payments on timeout",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "internal/payment/service.go",
+      "side": "RIGHT",
+      "lines": [
+        10,
+        10
+      ],
+      "severity": "critical",
+      "note": "No idempotency key on the retry path"
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Duplicate payment when a charge is retried",
+      "claim": "retryCharge calls Charge with an empty idempotency key, so a retry after a timeout is a second charge.",
+      "category": "reliability",
+      "severity": "critical",
+      "trigger": "The provider takes the payment but the response times out.",
+      "impact": "The customer is charged twice.",
+      "anchor": {
+        "path": "internal/payment/service.go",
+        "quote": "return retryCharge(ctx, s.client, paymentID)"
+      },
+      "symbols": [
+        "retryCharge",
+        "ProcessPayment"
+      ],
+      "verdict": {
+        "verified_severity": "critical"
+      }
+    },
+    {
+      "title": "Missing idempotency key",
+      "by": "direct-review",
+      "claim": "ProcessPayment no longer passes the idempotency key, so a retried payment is charged twice.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "internal/payment/service.go",
+        "quote": "return retryCharge(ctx, s.client, paymentID)"
+      },
+      "symbols": [
+        "ProcessPayment"
+      ]
+    }
+  ]
+}

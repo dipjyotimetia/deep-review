@@ -1,0 +1,12 @@
+name: Greet
+on:
+  issues:
+    types: [opened]
+permissions:
+  issues: write
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "New issue"
+      - run: echo "Title is ${{ github.event.issue.title }}"

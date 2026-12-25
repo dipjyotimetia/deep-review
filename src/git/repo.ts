@@ -1,0 +1,193 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export class GitError extends Error {}
+
+export interface TreeEntry {
+  path: string;
+  oid: string;
+  size: number;
+}
+
+export interface GrepHit {
+  path: string;
+  line: number;
+}
+
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+export const MAX_FILE_BYTES = 512 * 1024;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Reads source as git objects and never checks it out, so nothing in a pull request
+ * can reach the filesystem, run a hook, or escape through a symlink.
+ */
+export class GitRepo {
+  private readonly trees = new Map<string, Promise<Map<string, TreeEntry>>>();
+  private readonly files = new Map<string, Promise<string | null>>();
+
+  private constructor(
+    private readonly dir: string,
+    private readonly temporary: boolean,
+    private readonly authHeader: string | null,
+    private readonly signal?: AbortSignal,
+  ) {}
+
+  static async local(dir: string, signal?: AbortSignal): Promise<GitRepo> {
+    const repo = new GitRepo(dir, false, null, signal);
+    await repo.run(["rev-parse", "--git-dir"]);
+    return repo;
+  }
+
+  /** Bare, shallow and temporary. Holds only the trees the review needs. */
+  static async fetchCommits(remote: string, shas: string[], token: string | null, signal?: AbortSignal): Promise<GitRepo> {
+    for (const sha of shas) if (!SHA.test(sha)) throw new GitError("Refusing to fetch something that is not a commit SHA");
+    const dir = await mkdtemp(join(tmpdir(), "deep-review-"));
+    const auth = token ? `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` : null;
+    const repo = new GitRepo(dir, true, auth, signal);
+    try {
+      await repo.run(["init", "--bare", "--quiet", "."]);
+      await repo.run(["remote", "add", "origin", remote]);
+      await repo.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", ...new Set(shas)]);
+      return repo;
+    } catch (error) {
+      await repo.dispose();
+      throw error;
+    }
+  }
+
+  /** Best effort: a force-pushed commit may no longer exist on the remote. */
+  async tryFetch(sha: string): Promise<boolean> {
+    if (!SHA.test(sha)) return false;
+    if (await this.has(sha)) return true;
+    if (!this.temporary) return false;
+    try {
+      await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.temporary) await rm(this.dir, { recursive: true, force: true });
+  }
+
+  async has(sha: string): Promise<boolean> {
+    try {
+      await this.run(["cat-file", "-e", `${sha}^{commit}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async resolve(rev: string): Promise<string> {
+    if (rev.startsWith("-")) throw new GitError(`Not a revision: ${rev}`);
+    return (await this.run(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`])).trim();
+  }
+
+  async mergeBase(a: string, b: string): Promise<string> {
+    return (await this.run(["merge-base", a, b])).trim();
+  }
+
+  diff(from: string, to: string): Promise<string> {
+    return this.run(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", from, to, "--"]);
+  }
+
+  /** Regular files only. Symlinks and submodules are left out. */
+  tree(sha: string): Promise<Map<string, TreeEntry>> {
+    let pending = this.trees.get(sha);
+    if (!pending) {
+      pending = this.run(["ls-tree", "-r", "-z", "--long", "--full-tree", sha]).then((out) => {
+        const entries = new Map<string, TreeEntry>();
+        for (const record of out.split("\0")) {
+          const m = /^(\d+) blob ([0-9a-f]+) +(\d+)\t([\s\S]+)$/.exec(record);
+          if (m && m[1] !== "120000") entries.set(m[4]!, { path: m[4]!, oid: m[2]!, size: Number(m[3]) });
+        }
+        return entries;
+      });
+      this.trees.set(sha, pending);
+    }
+    return pending;
+  }
+
+  /** Null when the path is missing, a link, binary, or too large to analyse. */
+  read(sha: string, path: string): Promise<string | null> {
+    const key = `${sha}:${path}`;
+    let pending = this.files.get(key);
+    if (!pending) {
+      pending = this.tree(sha).then(async (tree) => {
+        const entry = tree.get(path);
+        if (!entry || entry.size > MAX_FILE_BYTES) return null;
+        const text = await this.run(["cat-file", "blob", entry.oid]);
+        return text.includes("\0") ? null : text;
+      });
+      this.files.set(key, pending);
+    }
+    return pending;
+  }
+
+  /** Whole-word, literal search for any of the given identifiers. */
+  async grep(sha: string, words: string[], maxPerFile = 20): Promise<GrepHit[]> {
+    const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
+    if (safe.length === 0) return [];
+    const args = ["grep", "-n", "-z", "-I", "-w", "-F", "--full-name", `--max-count=${maxPerFile}`];
+    for (const w of safe) args.push("-e", w);
+    const out = await this.run([...args, sha, "--"], [0, 1]);
+    const hits: GrepHit[] = [];
+    // With -z each record is "<sha>:<path>\0<line>\0<text>\n".
+    const record = new RegExp(`(?:^|\\n)${sha}:([^\\0]+)\\0(\\d+)\\0`, "g");
+    for (const m of out.matchAll(record)) hits.push({ path: m[1]!, line: Number(m[2]) });
+    return hits;
+  }
+
+  private async run(args: string[], okCodes: number[] = [0]): Promise<string> {
+    const settings: [string, string][] = [
+      ["core.quotePath", "false"],
+      ["core.hooksPath", "/dev/null"],
+      ["protocol.ext.allow", "never"],
+    ];
+    if (this.authHeader && args[0] === "fetch") settings.push(["http.extraHeader", this.authHeader]);
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "",
+      HOME: process.env.HOME ?? "/",
+      LC_ALL: "C.UTF-8",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_OPTIONAL_LOCKS: "0",
+      // Otherwise a .gitattributes in the PR could mark files as binary and hide them from the diff.
+      GIT_ATTR_SOURCE: EMPTY_TREE,
+      GIT_CONFIG_COUNT: String(settings.length),
+    };
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "GIT_SSL_CAINFO"]) {
+      const value = process.env[name];
+      if (value) env[name] = value;
+    }
+    // Passed through the environment so that the token never shows up in a process list.
+    settings.forEach(([key, value], i) => {
+      env[`GIT_CONFIG_KEY_${i}`] = key;
+      env[`GIT_CONFIG_VALUE_${i}`] = value;
+    });
+
+    const proc = Bun.spawn(["git", ...args], {
+      cwd: this.dir,
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      maxBuffer: MAX_OUTPUT_BYTES,
+      ...(this.signal ? { signal: this.signal } : {}),
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (!okCodes.includes(code)) {
+      throw new GitError(`git ${args[0]} failed (${code}): ${stderr.trim().slice(0, 500) || "output limit or cancellation"}`);
+    }
+    return stdout;
+  }
+}

@@ -1,0 +1,109 @@
+import { getOctokit } from "@actions/github";
+import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest } from "./port.ts";
+
+const READ_ATTEMPTS = 3;
+const TIMEOUT_MS = 20_000;
+
+export class GitHubClient implements GitHubPort {
+  private readonly octokit: ReturnType<typeof getOctokit>;
+  private readonly target: { owner: string; repo: string };
+
+  constructor(
+    token: string,
+    repository: string,
+    private readonly number: number,
+    baseUrl?: string,
+  ) {
+    const [owner, repo, ...rest] = repository.split("/");
+    if (!owner || !repo || rest.length > 0) throw new Error(`Not an owner/name repository: ${repository}`);
+    this.target = { owner, repo };
+    this.octokit = getOctokit(token, baseUrl ? { baseUrl } : {});
+  }
+
+  async pullRequest(): Promise<PullRequest> {
+    const { data } = await this.read((request) => this.octokit.rest.pulls.get({ ...this.target, pull_number: this.number, request }));
+    return {
+      number: data.number,
+      title: data.title,
+      body: data.body ?? "",
+      state: data.state,
+      draft: data.draft ?? false,
+      baseRef: data.base.ref,
+      baseSha: data.base.sha,
+      headSha: data.head.sha,
+      baseRepoId: data.base.repo.id,
+      headRepoId: data.head.repo?.id ?? null,
+      labels: data.labels.map((l) => l.name),
+    };
+  }
+
+  async mergeBase(base: string, head: string): Promise<string> {
+    const { data } = await this.read((request) =>
+      this.octokit.rest.repos.compareCommitsWithBasehead({ ...this.target, basehead: `${base}...${head}`, per_page: 1, request }),
+    );
+    return data.merge_base_commit.sha;
+  }
+
+  reviewComments(): Promise<Comment[]> {
+    return this.all((page, request) => this.octokit.rest.pulls.listReviewComments({ ...this.target, pull_number: this.number, per_page: 100, page, request }));
+  }
+
+  issueComments(): Promise<Comment[]> {
+    return this.all((page, request) => this.octokit.rest.issues.listComments({ ...this.target, issue_number: this.number, per_page: 100, page, request }));
+  }
+
+  async createReview(commitSha: string, body: string, comments: InlineComment[]): Promise<void> {
+    await this.write((request) =>
+      this.octokit.rest.pulls.createReview({ ...this.target, pull_number: this.number, commit_id: commitSha, event: "COMMENT", body, comments, request }),
+    );
+  }
+
+  async createIssueComment(body: string): Promise<void> {
+    await this.write((request) => this.octokit.rest.issues.createComment({ ...this.target, issue_number: this.number, body, request }));
+  }
+
+  async updateIssueComment(id: number, body: string): Promise<void> {
+    await this.write((request) => this.octokit.rest.issues.updateComment({ ...this.target, comment_id: id, body, request }));
+  }
+
+  private async all(
+    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string } | null }[] }>,
+  ): Promise<Comment[]> {
+    const out: Comment[] = [];
+    for (let page = 1; ; page++) {
+      const { data } = await this.read((request) => fetchPage(page, request));
+      for (const c of data) out.push({ id: c.id, author: c.user?.login ?? "", body: c.body ?? "" });
+      if (data.length < 100) return out;
+    }
+  }
+
+  /** Reads can be repeated safely. */
+  private async read<T>(run: (request: { signal: AbortSignal }) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
+      } catch (error) {
+        const failure = toGitHubError(error);
+        if (failure.outcome === "rejected" && failure.status !== 429) throw failure;
+        if (attempt >= READ_ATTEMPTS) throw failure;
+        await Bun.sleep(500 * 2 ** attempt);
+      }
+    }
+  }
+
+  /** Writes are attempted once. The publisher looks at what exists before it decides to try again. */
+  private async write(run: (request: { signal: AbortSignal }) => Promise<unknown>): Promise<void> {
+    try {
+      await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
+    } catch (error) {
+      throw toGitHubError(error);
+    }
+  }
+}
+
+function toGitHubError(error: unknown): GitHubError {
+  const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : null;
+  // Octokit reports a dropped connection or an abort as status 500.
+  const outcome = status !== null && status >= 400 && status < 500 ? "rejected" : "ambiguous";
+  return new GitHubError(`GitHub request failed${status ? ` (${status})` : ""}`, outcome, status);
+}

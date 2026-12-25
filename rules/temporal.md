@@ -1,0 +1,4 @@
+- Workflow code must be deterministic: no wall clock, random values, direct I/O, native threads or goroutines, or iteration over unordered maps.
+- A change to the order or number of commands in a workflow with running executions needs versioning (`GetVersion` or `patched`).
+- Activities are retried. An activity with an external side effect needs an idempotency key that stays the same across attempts.
+- Long activities need a heartbeat, and timeouts that are consistent with the retry policy.

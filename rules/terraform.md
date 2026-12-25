@@ -1,0 +1,4 @@
+- Changes to arguments that force a replacement of a stateful resource.
+- IAM statements with wildcard actions, resources or principals.
+- Network rules open to 0.0.0.0/0 on ports that are not meant to be public.
+- `count` changed to `for_each`, or list indexes as keys, so that resources are destroyed and created again.

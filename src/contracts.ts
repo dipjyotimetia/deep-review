@@ -1,0 +1,233 @@
+import * as z from "zod/v4";
+
+// ---------------------------------------------------------------------------
+// Shared vocabulary
+// ---------------------------------------------------------------------------
+
+export const CATEGORIES = [
+  "correctness",
+  "security",
+  "concurrency",
+  "reliability",
+  "data-integrity",
+  "api-compatibility",
+  "performance",
+  "test-regressions",
+  "style",
+  "documentation",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+export const SEVERITY_RANK: Record<Severity, number> = { critical: 3, high: 2, medium: 1, low: 0 };
+
+export type Revision = "base" | "head";
+export type Side = "LEFT" | "RIGHT";
+
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot and change units
+// ---------------------------------------------------------------------------
+
+/** Everything a review refers to. Immutable: a change to any SHA makes the review stale. */
+export interface ReviewSnapshot {
+  readonly repositoryId: number;
+  readonly repository: string;
+  readonly pullRequest: number;
+  /** Tip of the target branch. Trusted: configuration and rules are read from here. */
+  readonly baseSha: string;
+  readonly headSha: string;
+  /** What the PR is diffed against. Not the same as baseSha once the target branch moves on. */
+  readonly mergeBaseSha: string;
+  readonly configDigest: string;
+  readonly policyVersion: string;
+}
+
+export type ChangeType = "added" | "modified" | "deleted" | "renamed";
+
+export interface ChangeUnit {
+  id: string;
+  path: string;
+  oldPath: string;
+  language: string;
+  /** Innermost enclosing definition, or "" for file-level code. */
+  symbol: string;
+  symbolKind: string;
+  changeType: ChangeType;
+  oldRanges: LineRange[];
+  newRanges: LineRange[];
+  /** Full extent of the enclosing definition in each revision, when there is one. */
+  headExtent: LineRange | null;
+  baseExtent: LineRange | null;
+  addedLines: string[];
+  removedLines: string[];
+  /** Identifiers used on the changed lines. */
+  dependencies: string[];
+  riskFactors: string[];
+  riskScore: number;
+  categories: Category[];
+}
+
+// ---------------------------------------------------------------------------
+// Evidence
+// ---------------------------------------------------------------------------
+
+export type EvidenceKind = "change" | "base" | "definition" | "caller" | "test" | "lexical";
+
+export interface Evidence {
+  id: string;
+  kind: EvidenceKind;
+  path: string;
+  revision: Revision;
+  commitSha: string;
+  startLine: number;
+  endLine: number;
+  symbol: string;
+  contentHash: string;
+  /** Raw source. Never logged and never written to the report. */
+  content: string;
+}
+
+// ---------------------------------------------------------------------------
+// Model contracts. These schemas are sent as structured output formats, then
+// enforced again locally: format compliance is not factual correctness.
+// ---------------------------------------------------------------------------
+
+export const GeneratedFindingSchema = z.object({
+  category: z.enum(CATEGORIES),
+  severity: z.enum(SEVERITIES),
+  title: z.string().describe("Specific defect in under 12 words"),
+  claim: z.string().describe("What goes wrong, stated as a fact that the evidence can confirm or refute"),
+  trigger_condition: z.string().describe("Concrete input, state or timing that makes it happen"),
+  impact: z.string().describe("Observable consequence"),
+  root_cause: z.string().describe("Which changed code causes it, and why"),
+  anchor_evidence_id: z.string().describe("ID of the evidence item containing the defective line"),
+  anchor_quote: z
+    .string()
+    .describe("The single most relevant changed source line, copied exactly, without its line number"),
+  evidence_ids: z.array(z.string()).describe("Every evidence ID the claim relies on"),
+  symbols: z.array(z.string()).describe("Functions, types and variables the claim names, exactly as written in the code"),
+  assumptions: z.array(z.string()).describe("Anything the claim needs that the evidence does not show"),
+  remediation: z.string().describe("The smallest fix, in one or two sentences"),
+});
+export type GeneratedFinding = z.infer<typeof GeneratedFindingSchema>;
+
+export const GenerationSchema = z.object({ findings: z.array(GeneratedFindingSchema) });
+
+export const CounterexampleSchema = z.object({
+  challenges: z.array(
+    z.object({
+      argument: z.string().describe("A concrete reason the finding may be wrong"),
+      evidence_ids: z.array(z.string()),
+    }),
+  ),
+  lookup_identifiers: z.array(z.string()).describe("Symbols whose definition could disprove the finding"),
+});
+export type Counterexamples = z.infer<typeof CounterexampleSchema>;
+
+export const VerdictSchema = z.object({
+  verdict: z.enum(["accept", "reject", "abstain"]),
+  technical_correctness: z.number().describe("0 to 100"),
+  evidence_sufficiency: z.number().describe("0 to 100"),
+  regression_relevance: z.number().describe("0 to 100"),
+  actionability: z.number().describe("0 to 100"),
+  present_in_base: z
+    .enum(["no", "unchanged", "worsened", "unknown"])
+    .describe("Whether the defect already exists in the base revision"),
+  verified_severity: z.enum(SEVERITIES),
+  supporting_evidence_ids: z.array(z.string()),
+  contradicting_evidence_ids: z.array(z.string()),
+  missing_evidence: z.array(z.string()).describe("Identifiers whose definitions are needed to decide; empty if none"),
+  unresolved_assumptions: z.array(z.string()),
+  decision_reason: z.string().describe("One or two sentences citing evidence IDs"),
+});
+export type Verdict = z.infer<typeof VerdictSchema>;
+
+export const RerankSchema = z.object({
+  ordered_ids: z.array(z.string()),
+  duplicates: z.array(z.object({ id: z.string(), duplicate_of: z.string() })),
+});
+
+// ---------------------------------------------------------------------------
+// Findings as they move through the pipeline
+// ---------------------------------------------------------------------------
+
+export interface Anchor {
+  path: string;
+  line: number;
+  side: Side;
+  /** Source text of the anchored line, used for the fingerprint. */
+  text: string;
+}
+
+export interface Candidate {
+  id: string;
+  /** "llm" or a static rule ID. Kept away from the judge to avoid anchoring it. */
+  origin: string;
+  /** True only for static rules whose match is itself proof. */
+  deterministicProof: boolean;
+  unitId: string;
+  category: Category;
+  severity: Severity;
+  title: string;
+  claim: string;
+  triggerCondition: string;
+  impact: string;
+  rootCause: string;
+  remediation: string;
+  anchorEvidenceId: string;
+  anchorQuote: string;
+  evidenceIds: string[];
+  symbols: string[];
+  assumptions: string[];
+}
+
+export interface VerifiedCandidate extends Candidate {
+  anchor: Anchor;
+  symbol: string;
+  priority: number;
+}
+
+/** E0 intuition, E1 diff only, E2 source-backed, E3 verified path, E4 deterministic proof. */
+export type EvidenceLevel = "E0" | "E1" | "E2" | "E3" | "E4";
+
+export interface JudgedFinding extends VerifiedCandidate {
+  verdict: Verdict;
+  evidenceLevel: EvidenceLevel;
+  /** How many independent judgements agreed. 0 for deterministic proofs. */
+  judgements: number;
+}
+
+export interface ApprovedFinding extends JudgedFinding {
+  finalSeverity: Severity;
+  quality: number;
+  fingerprint: string;
+}
+
+export type ReviewStatus = "complete" | "partial" | "skipped" | "failed" | "stale";
+
+export type Outcome = "published" | "rejected" | "abstained" | "duplicate" | "suppressed" | "overflow";
+
+/** Audit record for one hypothesis. Contains no source code. */
+export interface FindingRecord {
+  id: string;
+  origin: string;
+  outcome: Outcome;
+  gate: string;
+  reason: string;
+  title: string;
+  category: Category;
+  severity: Severity;
+  path: string;
+  line: number | null;
+  evidence: { id: string; path: string; revision: Revision; lines: string; hash: string }[];
+  verdict: Omit<Verdict, "missing_evidence"> | null;
+  evidenceLevel: EvidenceLevel;
+  quality: number | null;
+  fingerprint: string | null;
+}

@@ -1,0 +1,252 @@
+#!/usr/bin/env bun
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+import { configDigest, parseConfig } from "./config/load.ts";
+import type { ReviewSnapshot } from "./contracts.ts";
+import { EXPERIMENTS, loadCases, runCase, summarise, type CaseResult, type Experiment } from "./evals/harness.ts";
+import { ScriptedProvider } from "./evals/scripted.ts";
+import { GitRepo } from "./git/repo.ts";
+import { GitHubClient } from "./github/client.ts";
+import { AnthropicProvider } from "./models/anthropic.ts";
+import { runPipeline } from "./orchestrator/pipeline.ts";
+import { loadRules, reviewPullRequest } from "./orchestrator/review.ts";
+import { buildReport, type ReviewReport } from "./telemetry/report.ts";
+import { Telemetry } from "./telemetry/telemetry.ts";
+import { ENGINE_VERSION, POLICY_VERSION } from "./version.ts";
+
+const USAGE = `deep-review ${ENGINE_VERSION}
+
+  reviewer review --local [--base main] [--head HEAD]      review local commits and print the result
+  reviewer review --repo owner/repo --pr 142 [--dry-run]   review a pull request
+  reviewer explain --finding F-001 [--report FILE]         show why a finding was published or dropped
+  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider scripted|anthropic]
+  reviewer config validate [FILE]
+
+Options for review: --profile economy|balanced|deep, --max-cost-usd N, --config FILE, --report FILE, --force, --verbose
+Environment: ANTHROPIC_API_KEY, GITHUB_TOKEN (for --pr)
+Experiments: ${Object.keys(EXPERIMENTS).join(", ")}
+`;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    local: { type: "boolean", default: false },
+    base: { type: "string", default: "main" },
+    head: { type: "string", default: "HEAD" },
+    repo: { type: "string" },
+    pr: { type: "string" },
+    "dry-run": { type: "boolean", default: false },
+    force: { type: "boolean", default: false },
+    verbose: { type: "boolean", default: false },
+    profile: { type: "string" },
+    "max-cost-usd": { type: "string" },
+    config: { type: "string" },
+    report: { type: "string", default: "deep-review-report.json" },
+    finding: { type: "string" },
+    dataset: { type: "string", default: "evals/cases" },
+    experiment: { type: "string", default: "full" },
+    provider: { type: "string", default: "anthropic" },
+    help: { type: "boolean", short: "h", default: false },
+  },
+});
+
+class UsageError extends Error {}
+
+function apiKey(): string {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) throw new UsageError("Set ANTHROPIC_API_KEY");
+  return key;
+}
+
+function overrides() {
+  const cost = values["max-cost-usd"];
+  if (cost !== undefined && !(Number(cost) > 0)) throw new UsageError("--max-cost-usd must be a positive number");
+  return { ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
+}
+
+function interrupt(): AbortSignal {
+  const controller = new AbortController();
+  process.once("SIGINT", () => controller.abort(new Error("Interrupted")));
+  return controller.signal;
+}
+
+async function saveReport(report: ReviewReport): Promise<void> {
+  await Bun.write(values.report, JSON.stringify(report, null, 2));
+  console.log(`\nReport: ${values.report}`);
+}
+
+function printFindings(report: ReviewReport): void {
+  console.log(`Status: ${report.status}${report.statusReasons.length ? ` (${report.statusReasons.join("; ")})` : ""}`);
+  for (const r of report.records.filter((x) => x.outcome === "published")) {
+    console.log(`\n[${r.severity}] ${r.title}\n  ${r.path}:${r.line}  ${r.category}, quality ${r.quality}\n  ${r.reason}`);
+  }
+  const f = report.findings;
+  if (f) {
+    console.log(`\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published`);
+  }
+  console.log(`Cost: $${(report.costMicros / 1_000_000).toFixed(4)}, time: ${(report.durationMs / 1000).toFixed(1)}s`);
+}
+
+async function reviewLocal(): Promise<number> {
+  const telemetry = new Telemetry(values.verbose ? "debug" : "warn");
+  const cancelled = interrupt();
+  const repo = await GitRepo.local(process.cwd(), cancelled);
+  const [baseSha, headSha] = await Promise.all([repo.resolve(values.base), repo.resolve(values.head)]);
+  const yaml = values.config ? await Bun.file(values.config).text() : await repo.read(baseSha, ".github/ai-review.yml");
+  const config = parseConfig(yaml, overrides());
+  const rulesText = await loadRules(repo, baseSha, config.rules);
+  const snapshot: ReviewSnapshot = {
+    repositoryId: 0,
+    repository: "local",
+    pullRequest: 0,
+    baseSha,
+    headSha,
+    mergeBaseSha: await repo.mergeBase(baseSha, headSha),
+    configDigest: configDigest(config, rulesText),
+    policyVersion: POLICY_VERSION,
+  };
+  const result = await runPipeline({
+    snapshot,
+    repo,
+    config,
+    rulesText,
+    provider: new AnthropicProvider(apiKey()),
+    telemetry,
+    signal: AbortSignal.any([cancelled, AbortSignal.timeout(config.budget["timeout-seconds"] * 1000)]),
+    pullRequest: { title: "", body: "" },
+  });
+  const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result);
+  printFindings(report);
+  await saveReport(report);
+  return report.status === "failed" ? 1 : 0;
+}
+
+async function reviewRemote(): Promise<number> {
+  const number = Number(values.pr);
+  if (!values.repo || !Number.isInteger(number) || number < 1) throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) throw new UsageError("Set GITHUB_TOKEN");
+  const key = apiKey();
+  const { report } = await reviewPullRequest({
+    github: new GitHubClient(token, values.repo, number, process.env.GITHUB_API_URL),
+    repository: values.repo,
+    gitRemote: `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}.git`,
+    gitToken: token,
+    configPath: values.config ?? ".github/ai-review.yml",
+    overrides: overrides(),
+    bot: process.env.DEEP_REVIEW_BOT_LOGIN ?? "github-actions[bot]",
+    dryRun: values["dry-run"],
+    force: values.force,
+    telemetry: new Telemetry(values.verbose ? "debug" : "warn"),
+    signal: interrupt(),
+    createProvider: () => new AnthropicProvider(key),
+  });
+  printFindings(report);
+  await saveReport(report);
+  return report.status === "failed" ? 1 : 0;
+}
+
+async function explain(): Promise<number> {
+  const file = Bun.file(values.report);
+  if (!(await file.exists())) throw new UsageError(`No report at ${values.report}. Run a review first, or pass --report`);
+  const report = (await file.json()) as ReviewReport;
+  const r = report.records.find((x) => x.id === values.finding);
+  if (!r) throw new UsageError(`No finding ${values.finding ?? ""}. Known: ${report.records.map((x) => x.id).join(", ") || "none"}`);
+  console.log(`${r.id}  ${r.title}`);
+  console.log(`  outcome     ${r.outcome}${r.gate ? ` at gate "${r.gate}"` : ""}`);
+  console.log(`  reason      ${r.reason}`);
+  console.log(`  location    ${r.path || "none"}${r.line ? `:${r.line}` : ""}`);
+  console.log(`  category    ${r.category}, ${r.severity}`);
+  console.log(`  proposed by ${r.origin}`);
+  console.log(`  evidence    level ${r.evidenceLevel}`);
+  for (const e of r.evidence) console.log(`    ${e.id}  ${e.path}:${e.lines} (${e.revision})  ${e.hash.slice(0, 19)}`);
+  if (r.verdict) {
+    const v = r.verdict;
+    console.log(`  judge       ${v.verdict}: correctness ${v.technical_correctness}, evidence ${v.evidence_sufficiency}, regression ${v.regression_relevance}, actionability ${v.actionability}`);
+    console.log(`              in base: ${v.present_in_base}; supports: ${v.supporting_evidence_ids.join(", ") || "none"}; contradicts: ${v.contradicting_evidence_ids.join(", ") || "none"}`);
+    console.log(`              ${v.decision_reason}`);
+  }
+  if (r.quality !== null) console.log(`  quality     ${r.quality}`);
+  return 0;
+}
+
+async function evaluate(): Promise<number> {
+  const scripted = values.provider === "scripted";
+  if (!scripted && values.provider !== "anthropic") throw new UsageError("--provider is scripted or anthropic");
+  const names = (values.experiment === "all" ? Object.keys(EXPERIMENTS) : [values.experiment]) as Experiment[];
+  for (const n of names) if (!(n in EXPERIMENTS)) throw new UsageError(`Unknown experiment ${n}`);
+  const cases = await loadCases(values.dataset);
+  const yaml = values.config ? await Bun.file(values.config).text() : null;
+  const signal = interrupt();
+  if (!scripted) {
+    const ceiling = cases.length * names.length * parseConfig(yaml).budget["max-cost-usd"];
+    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), against the real API. Spending limit: $${ceiling.toFixed(2)}`);
+  } else console.log("Scripted replies: this checks the pipeline's decisions. It does not measure model quality.\n");
+
+  const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider, dataset: values.dataset, at: new Date().toISOString() };
+  let regressions = 0;
+  for (const name of names) {
+    const results: CaseResult[] = [];
+    // Each case has its own repository and budget, so they can run side by side.
+    const queue = cases.entries();
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (const [i, c] of queue) {
+          const provider = scripted ? new ScriptedProvider(c.scripted) : new AnthropicProvider(apiKey());
+          const { result: _, ...r } = await runCase(c, name, provider, yaml, signal);
+          results[i] = r;
+        }
+      }),
+    );
+    for (const r of results) {
+      const good = r.falsePositives === 0 && r.missed.length === 0;
+      if (!good) regressions++;
+      if (name === "full" || names.length === 1) {
+        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}`);
+      }
+    }
+    const m = summarise(results);
+    const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
+    console.log(
+      `${name.padEnd(14)} precision ${pct(m.precision)}  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
+    );
+    report[name] = { metrics: m, cases: results };
+  }
+  const path = join("evals/reports", `${values.provider}-${Date.now()}.json`);
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, JSON.stringify(report, null, 2));
+  console.log(`\nReport: ${path}`);
+  // Scripted runs have known answers for the full pipeline, so a difference is a regression.
+  return scripted && values.experiment === "full" && regressions > 0 ? 1 : 0;
+}
+
+async function validateConfig(): Promise<number> {
+  const path = positionals[2] ?? ".github/ai-review.yml";
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new UsageError(`${path} does not exist`);
+  const config = parseConfig(await file.text());
+  console.log(`${path} is valid: profile ${config.review.profile}, up to $${config.budget["max-cost-usd"]} per review`);
+  return 0;
+}
+
+async function main(): Promise<number> {
+  const [command, sub] = positionals;
+  if (values.help || !command) {
+    console.log(USAGE);
+    return values.help ? 0 : 2;
+  }
+  if (command === "review") return values.local ? reviewLocal() : reviewRemote();
+  if (command === "explain") return explain();
+  if (command === "evaluate") return evaluate();
+  if (command === "config" && sub === "validate") return validateConfig();
+  throw new UsageError(`Unknown command: ${positionals.join(" ")}`);
+}
+
+try {
+  process.exit(await main());
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  if (error instanceof UsageError) console.error(`\n${USAGE}`);
+  process.exit(error instanceof UsageError ? 2 : 1);
+}

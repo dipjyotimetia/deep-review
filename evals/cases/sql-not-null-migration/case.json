@@ -1,0 +1,39 @@
+{
+  "description": "A NOT NULL column without a default fails on a table that has rows.",
+  "tags": [
+    "sql",
+    "static-rule"
+  ],
+  "pullRequest": {
+    "title": "Track order region",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "db/migrations/002_region.sql",
+      "side": "RIGHT",
+      "lines": [
+        1,
+        1
+      ],
+      "severity": "high",
+      "note": "NOT NULL without default"
+    }
+  ],
+  "scripted": [
+    {
+      "title": "NOT NULL column added without a default",
+      "claim": "unused",
+      "category": "data-integrity",
+      "severity": "high",
+      "by": "direct-review",
+      "anchor": {
+        "path": "none",
+        "quote": ""
+      },
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

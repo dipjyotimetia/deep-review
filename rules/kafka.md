@@ -1,0 +1,4 @@
+- Committing an offset before the work is durable loses messages. Committing after it means messages can be delivered twice, so handlers must be idempotent.
+- Ordering holds only within a partition. Check changes to the message key.
+- A handler that fails permanently blocks its partition unless there is a dead-letter path.
+- Work that takes longer than `max.poll.interval.ms` causes a rebalance and repeated processing.

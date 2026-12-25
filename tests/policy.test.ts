@@ -1,0 +1,118 @@
+import { describe, expect, test } from "bun:test";
+import { configDigest, parseConfig } from "../src/config/load.ts";
+import { checkVerdict } from "../src/judge/judge.ts";
+import { applyLimits, applyPolicy } from "../src/policy/publication.ts";
+import { cluster, fingerprint, sameIssue } from "../src/ranking/dedupe.ts";
+import { qualityScore } from "../src/ranking/rank.ts";
+import { applyRerank } from "../src/ranking/rerank.ts";
+import { issueOf } from "../src/orchestrator/pipeline.ts";
+import { redactSecrets, safeCode, safeMarkdown } from "../src/security/text.ts";
+import { finding, verdict } from "./helpers.ts";
+
+const config = parseConfig(null);
+
+describe("configuration", () => {
+  test("profile values apply underneath what the repository wrote", () => {
+    expect(config.budget["max-cost-usd"]).toBe(0.15);
+    expect(parseConfig("review: {profile: economy}").budget["max-cost-usd"]).toBe(0.05);
+    const c = parseConfig("review: {profile: deep}\nbudget: {max-cost-usd: 0.2}");
+    expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 80]);
+    expect(parseConfig("budget: {max-cost-usd: 0.2}", { maxCostUsd: 0.01 }).budget["max-cost-usd"]).toBe(0.01);
+  });
+  test.each(["budget: {max-cost: 1}", "review: {profile: turbo}", "- a", "a: [", "budget: {max-cost-usd: -1}", "security: {execute-pr-code: true}"])("rejects %s", (yaml) => {
+    expect(() => parseConfig(yaml)).toThrow();
+  });
+  test("the digest follows meaning, not key order, and includes the rules", () => {
+    const a = parseConfig("review: {mode: full}\nbudget: {max-cost-usd: 0.2}");
+    const b = parseConfig("budget: {max-cost-usd: 0.2}\nreview: {mode: full}");
+    expect(configDigest(a, "")).toBe(configDigest(b, ""));
+    expect(configDigest(a, "")).not.toBe(configDigest(a, "rules"));
+  });
+});
+
+describe("publication policy", () => {
+  test("publishes a verified finding", () => expect(applyPolicy(finding(), config).ok).toBe(true));
+  test.each([
+    ["contradiction", { contradicting_evidence_ids: ["E-002"] }],
+    ["assumptions", { unresolved_assumptions: ["the caller never retries"] }],
+    ["regression", { present_in_base: "unchanged" as const }],
+    ["regression", { present_in_base: "unknown" as const }],
+    ["score", { technical_correctness: 89 }],
+    ["score", { evidence_sufficiency: 89 }],
+    ["score", { regression_relevance: 50 }],
+    ["score", { verified_severity: "low" as const }],
+    ["judge", { verdict: "abstain" as const }],
+  ])("gate %s holds whatever the other scores are", (gate, over) => {
+    const perfect = { technical_correctness: 100, evidence_sufficiency: 100, actionability: 100, regression_relevance: 100 };
+    expect(applyPolicy(finding({ verdict: verdict({ ...perfect, ...over }) }), config)).toMatchObject({ ok: false, gate });
+  });
+  test("nothing below E3 and nothing without a judge", () => {
+    expect(applyPolicy(finding({ evidenceLevel: "E2" }), config)).toMatchObject({ ok: false, gate: "evidence-level" });
+    expect(applyPolicy(finding({ judgements: 0 }), config)).toMatchObject({ ok: false, gate: "judge" });
+  });
+  test("the quality score uses the published weights", () => {
+    expect(qualityScore(finding({ verdict: verdict({ evidence_sufficiency: 95, technical_correctness: 95, regression_relevance: 100, actionability: 90, verified_severity: "high" }) }))).toBe(93.3);
+  });
+  test("limits per file and per review, except for critical findings", () => {
+    const many = Array.from({ length: 6 }, (_, i) => finding({ id: `F-${i}` }));
+    expect(applyLimits(many, config)).toMatchObject({ publish: { length: 3 }, overflow: { length: 3 } });
+    expect(applyLimits([...many, finding({ finalSeverity: "critical" })], config).publish).toHaveLength(4);
+  });
+  test("a judge that cites nothing, or something it was not shown, has not accepted", () => {
+    const shown = new Set(["E-001"]);
+    expect(checkVerdict(verdict(), shown).verdict).toBe("accept");
+    expect(checkVerdict(verdict({ supporting_evidence_ids: [] }), shown).verdict).toBe("abstain");
+    expect(checkVerdict(verdict({ supporting_evidence_ids: ["E-001", "E-777"] }), shown).verdict).toBe("abstain");
+    expect(checkVerdict(verdict({ technical_correctness: 900 }), shown).technical_correctness).toBe(100);
+  });
+});
+
+describe("duplicates", () => {
+  const at = (line: number, title: string, claim: string, over = {}) =>
+    issueOf(finding({ title, claim, rootCause: claim, anchor: { path: "pay.go", line, side: "RIGHT", text: "" }, symbol: "Pay", category: "reliability", ...over }));
+  test("different wordings of one root cause are one issue", () => {
+    const a = at(12, "Retry can duplicate payment", "The retry submits the payment again without the idempotency key.");
+    const b = at(12, "Missing idempotency key", "The payment has no idempotency key.");
+    const c = at(14, "Payment is not retry safe", "A retry without an idempotency key submits the payment twice.");
+    expect(cluster([a, b, c], (x) => x)).toHaveLength(1);
+  });
+  test("different defects in one function stay apart", () => {
+    expect(sameIssue(at(12, "Missing idempotency key", "The payment has no idempotency key."), at(30, "Response body leaks", "The response body is never closed."))).toBe(false);
+  });
+  test("the fingerprint ignores line numbers, indentation and wording", () => {
+    const f = { origin: "llm", category: "correctness" as const, path: "a", symbol: "s", anchorText: "  return x" };
+    expect(fingerprint(f)).toBe(fingerprint({ ...f, anchorText: "return x " }));
+    expect(fingerprint(f)).not.toBe(fingerprint({ ...f, anchorText: "return y" }));
+  });
+  test("the reranker can only reorder and drop duplicates", () => {
+    const [a, b, c] = [finding({ id: "A" }), finding({ id: "B" }), finding({ id: "C", finalSeverity: "critical" })];
+    const ids = (r: { kept: { id: string }[] }) => r.kept.map((f) => f.id);
+    expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "C"], duplicates: [] }))).toEqual(["C", "B", "A"]);
+    expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "X"], duplicates: [] }))).toEqual(["C", "A", "B"]);
+    expect(ids(applyRerank([c, a, b], { ordered_ids: ["C", "A", "B"], duplicates: [{ id: "C", duplicate_of: "A" }, { id: "B", duplicate_of: "A" }, { id: "A", duplicate_of: "B" }] }))).toEqual(["C", "A"]);
+  });
+});
+
+describe("untrusted text in comments", () => {
+  test("no HTML, links, images, mentions or issue references", () => {
+    const out = safeMarkdown("<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test");
+    expect(out).not.toMatch(/<|https?:|www\.|@org|#12|\]\(/);
+  });
+  test("inline code survives, and backticks cannot smuggle HTML out of it", () => {
+    expect(safeMarkdown("Use `a && b<T>` here")).toBe("Use `a && b<T>` here");
+    for (const s of ["\\`a` <b> `<img src=x>`", "``<img>``", "`<img>", "```\n<img>\n```"]) {
+      // Rendered by a real CommonMark parser, not by our own idea of one.
+      expect(Bun.markdown.html(safeMarkdown(s))).not.toContain("<img");
+    }
+  });
+  test("no headings, quotes or slash commands at the start of a line", () => {
+    expect(safeMarkdown("# big\n/merge\n> quote")).not.toMatch(/^[#/>]/m);
+  });
+  test("hidden characters become visible", () => expect(safeCode("a\u202Eb`c\n")).toBe("`a□b□c□`"));
+  test("secrets are removed and line numbers stay right", () => {
+    const key = `-----BEGIN RSA PRIVATE KEY-----\nabc\ndef\n-----END RSA PRIVATE KEY-----`;
+    expect(redactSecrets(`x\n${key}\ny`).split("\n")).toHaveLength(6);
+    const token = `ghp_${"a".repeat(36)}`;
+    expect(redactSecrets(`t = ${token}; password: "hunter2hunter2"`)).toBe('t = [REDACTED]; password: "[REDACTED]"');
+  });
+});

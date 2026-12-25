@@ -1,0 +1,59 @@
+# Architecture
+
+> A model proposes a finding. Evidence establishes its validity. An independent judge challenges it. A deterministic policy decides whether it deserves a comment.
+
+The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline.ts`](../src/orchestrator/pipeline.ts). Models have no tools. They cannot run commands, fetch anything or start other calls. They receive text and return JSON that is validated against a schema.
+
+## Modules
+
+| Directory | Responsibility |
+|---|---|
+| `orchestrator` | The order of stages, review status, incremental reviews |
+| `git` | Reads commits as objects. Nothing is checked out |
+| `diff` | Parses the diff, turns quoted lines into comment positions |
+| `analysis` | Languages, symbols, change units, risk, static rules |
+| `retrieval` | Finds and ranks context |
+| `evidence` | Issues evidence IDs, verifies findings structurally |
+| `reviewers` | Packages, passes, prompts, domain rule packs |
+| `judge` | Challenges, judgement, second opinion |
+| `ranking`, `policy` | Duplicates, score, gates, limits |
+| `budget`, `models` | Reservations, prices, provider adapter |
+| `github` | API client, comments, hidden state, reconciliation |
+| `security` | Redaction, sanitising of untrusted text |
+| `evals` | Datasets, experiments, scripted provider |
+
+## Invariants
+
+1. `spent + reserved <= limit` whenever a request is granted. No reservation, no request.
+2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect.
+3. Models name evidence by ID and quote source lines. Paths, line numbers and commits come from our own data.
+4. Configuration and conventions come from the target branch.
+5. A review that did not cover everything says so. `complete` is the only status that lets the next run build on it.
+6. The report and the logs contain locations and decisions, never source code or prompts.
+
+## Decisions
+
+**Bun and TypeScript.** The bundle in `dist/` is committed, so using the action installs nothing and runs no package scripts. CI checks that it matches the source.
+
+**Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit, and gives the search index for free through `git grep`. The cost is that very large repositories take longer to fetch.
+
+**Symbol lookup on demand.** Identifiers from the change are searched with `git grep`, and only the files that match are parsed. There is no index of the whole repository. Syntax does not prove a call graph, so results are context for the judge and not facts.
+
+**Relevance.** `0.35 symbol + 0.25 dependency + 0.20 BM25 + 0.15 test + 0.05 proximity`. These are starting values.
+
+**Quality.** `0.30 evidence + 0.25 correctness + 0.20 impact + 0.15 regression + 0.10 actionability`, applied after the mandatory gates. Low severity cannot reach the default minimum of 85.
+
+**Retries belong to us.** The SDK's own retries are turned off, because a retry it does not report is money that cannot be accounted for. A 429 or 529 returns the reservation. A timeout or another 5xx keeps it.
+
+**Output limits include thinking.** `max-output-tokens` covers the model's reasoning too, so the defaults are higher than the JSON needs. Only used tokens are billed, but the full limit is reserved while a request runs.
+
+**No automatic model fallback.** When a model declines a request, that part is reported as not reviewed. Switching to another model silently would change the cost and send code to a model nobody chose.
+
+**Fingerprints use the source line.** Models word the same problem differently every time. The fingerprint covers category, file, symbol and anchored line, and a similarity check covers the rest.
+
+## Not built yet
+
+- Revalidating earlier findings and resolving their threads. They are only kept from being posted twice.
+- Isolated reproduction of defects, and judges from other providers. `ModelProvider` is the extension point.
+- Importers for public benchmarks, SARIF output, OpenTelemetry export. Stage timings and counters are in the report.
+- Static rules that need a build or type information.

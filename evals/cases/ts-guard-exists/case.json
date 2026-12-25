@@ -1,0 +1,34 @@
+{
+  "description": "A division that looks unsafe, but the caller's check rules out zero.",
+  "tags": [
+    "typescript",
+    "clean",
+    "counterexample"
+  ],
+  "pullRequest": {
+    "title": "Show average order value",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Division by zero when there are no orders",
+      "claim": "average divides by orders.length, which can be 0.",
+      "category": "correctness",
+      "severity": "medium",
+      "anchor": {
+        "path": "src/stats.ts",
+        "quote": "  return sum / orders.length;"
+      },
+      "symbols": [
+        "average"
+      ],
+      "verdict": {
+        "contradicting_evidence_ids": [
+          "E-001"
+        ],
+        "decision_reason": "summary returns early for an empty list and is the only caller."
+      }
+    }
+  ]
+}

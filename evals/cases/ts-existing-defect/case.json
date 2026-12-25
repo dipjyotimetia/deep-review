@@ -1,0 +1,32 @@
+{
+  "description": "The missing await is in the base revision too. Only a log line was added.",
+  "tags": [
+    "typescript",
+    "clean",
+    "differential"
+  ],
+  "pullRequest": {
+    "title": "Log order creation",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Order is not awaited before the response",
+      "claim": "saveOrder is not awaited, so a failed save is lost.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "src/orders.ts",
+        "quote": "  saveOrder(order);"
+      },
+      "symbols": [
+        "saveOrder"
+      ],
+      "verdict": {
+        "present_in_base": "unchanged",
+        "regression_relevance": 0
+      }
+    }
+  ]
+}

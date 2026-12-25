@@ -1,0 +1,4 @@
+- `except` clauses that swallow the error, or are so broad that they catch cancellation.
+- Files, connections and locks opened without `with`.
+- Blocking calls inside `async def`, and coroutines that are never awaited.
+- Mutable default arguments, and closures that capture a loop variable.

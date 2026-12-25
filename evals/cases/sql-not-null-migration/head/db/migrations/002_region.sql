@@ -1,0 +1,1 @@
+ALTER TABLE orders ADD COLUMN region TEXT NOT NULL;

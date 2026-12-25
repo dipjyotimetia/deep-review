@@ -1,0 +1,4 @@
+- Selectors and labels that no longer match, so a Service has no endpoints.
+- Liveness probes that depend on other services and restart healthy pods.
+- Privileged containers, host namespaces, wildcard RBAC.
+- A shutdown path that takes longer than `terminationGracePeriodSeconds`.

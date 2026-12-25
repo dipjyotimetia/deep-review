@@ -1,0 +1,6 @@
+- An error that is assigned and then overwritten or ignored before it is checked.
+- `defer` inside a loop, or after a return path that skips it.
+- A typed nil stored in an interface: `err != nil` is then true.
+- Goroutines with no way to stop, sends on a channel nobody reads, loop work that ignores context cancellation.
+- A map or slice shared between goroutines without a lock, or a copied `sync.Mutex`.
+- A returned struct value cannot be nil. Check the signature before you claim a nil dereference.

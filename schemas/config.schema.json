@@ -1,0 +1,559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "default": 1,
+      "type": "number",
+      "const": 1
+    },
+    "review": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "profile": {
+          "default": "balanced",
+          "type": "string",
+          "enum": [
+            "economy",
+            "balanced",
+            "deep"
+          ]
+        },
+        "mode": {
+          "default": "incremental",
+          "type": "string",
+          "enum": [
+            "incremental",
+            "full"
+          ]
+        },
+        "review-drafts": {
+          "default": false,
+          "type": "boolean"
+        },
+        "max-inline-comments": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "max-comments-per-file": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "critical-ignores-limits": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "models": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "provider": {
+          "default": "anthropic",
+          "type": "string",
+          "const": "anthropic"
+        },
+        "generator": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-haiku-5-5",
+              "type": "string"
+            },
+            "effort": {
+              "default": "low",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 6000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "direct-reviewer": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-sonnet-5-6",
+              "type": "string"
+            },
+            "effort": {
+              "default": "medium",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 4000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "adversary": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-haiku-5-5",
+              "type": "string"
+            },
+            "effort": {
+              "default": "low",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 3000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "judge": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-sonnet-5-6",
+              "type": "string"
+            },
+            "effort": {
+              "default": "medium",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 4000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "escalation": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-sonnet-5-6",
+              "type": "string"
+            },
+            "effort": {
+              "default": "high",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 6000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "reranker": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "model": {
+              "default": "claude-haiku-5-5",
+              "type": "string"
+            },
+            "effort": {
+              "default": "low",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "max-output-tokens": {
+              "default": 2000,
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 32000
+            }
+          },
+          "additionalProperties": false
+        },
+        "pricing": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "output": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "cache-write": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "cache-read": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "input",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "budget": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "max-cost-usd": {
+          "default": 0.15,
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 25
+        },
+        "max-model-calls": {
+          "default": 30,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "max-concurrency": {
+          "default": 4,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "max-escalations": {
+          "default": 2,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "timeout-seconds": {
+          "default": 420,
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600
+        },
+        "discovery-share": {
+          "default": 0.55,
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.9
+        }
+      },
+      "additionalProperties": false
+    },
+    "context": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "max-tokens-per-unit": {
+          "default": 12000,
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 100000
+        },
+        "max-dependency-depth": {
+          "default": 2,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "include-callers": {
+          "default": true,
+          "type": "boolean"
+        },
+        "include-tests": {
+          "default": true,
+          "type": "boolean"
+        },
+        "include-base-revision": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "verification": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "require-independent-judge": {
+          "default": true,
+          "type": "boolean"
+        },
+        "require-regression-relevance": {
+          "default": true,
+          "type": "boolean"
+        },
+        "reject-unresolved-assumptions": {
+          "default": true,
+          "type": "boolean"
+        },
+        "max-context-expansions": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "counterexamples": {
+          "default": "high-severity",
+          "type": "string",
+          "enum": [
+            "off",
+            "high-severity",
+            "all"
+          ]
+        },
+        "second-judge": {
+          "default": "critical",
+          "type": "string",
+          "enum": [
+            "off",
+            "critical",
+            "high-and-critical"
+          ]
+        },
+        "semantic-rerank": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ranking": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "min-quality-score": {
+          "default": 85,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min-evidence-score": {
+          "default": 90,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min-correctness-score": {
+          "default": 90,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min-regression-score": {
+          "default": 90,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "categories": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "correctness": {
+          "default": true,
+          "type": "boolean"
+        },
+        "security": {
+          "default": true,
+          "type": "boolean"
+        },
+        "concurrency": {
+          "default": true,
+          "type": "boolean"
+        },
+        "reliability": {
+          "default": true,
+          "type": "boolean"
+        },
+        "data-integrity": {
+          "default": true,
+          "type": "boolean"
+        },
+        "api-compatibility": {
+          "default": true,
+          "type": "boolean"
+        },
+        "performance": {
+          "default": true,
+          "type": "boolean"
+        },
+        "test-regressions": {
+          "default": true,
+          "type": "boolean"
+        },
+        "style": {
+          "default": false,
+          "type": "boolean"
+        },
+        "documentation": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rules": {
+      "default": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTRIBUTING.md",
+        ".github/review-rules.md"
+      ],
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "paths": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "default": [
+            "**/*.lock",
+            "**/package-lock.json",
+            "**/pnpm-lock.yaml",
+            "**/go.sum",
+            "**/vendor/**",
+            "**/node_modules/**",
+            "**/dist/**",
+            "**/generated/**",
+            "**/*.min.js",
+            "**/*.snap"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "security": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "external-forks": {
+          "default": "approval-required",
+          "type": "string",
+          "enum": [
+            "disabled",
+            "approval-required",
+            "allowed"
+          ]
+        },
+        "approval-label": {
+          "default": "ai-review-approved",
+          "type": "string",
+          "minLength": 1
+        },
+        "redact-secrets": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "publication": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "update-summary": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "observability": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "log-level": {
+          "default": "info",
+          "type": "string",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

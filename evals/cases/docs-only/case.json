@@ -1,0 +1,13 @@
+{
+  "description": "A documentation change needs no model call.",
+  "tags": [
+    "clean",
+    "docs"
+  ],
+  "pullRequest": {
+    "title": "Explain setup",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": []
+}

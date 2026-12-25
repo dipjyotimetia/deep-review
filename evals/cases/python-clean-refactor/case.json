@@ -1,0 +1,13 @@
+{
+  "description": "A rename and an extracted helper with the same behaviour.",
+  "tags": [
+    "python",
+    "clean"
+  ],
+  "pullRequest": {
+    "title": "Extract subtotal helper",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": []
+}

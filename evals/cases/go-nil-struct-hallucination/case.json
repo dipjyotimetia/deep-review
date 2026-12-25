@@ -1,0 +1,67 @@
+{
+  "description": "A struct value cannot be nil. The proposed nil dereference is contradicted by the return type.",
+  "tags": [
+    "go",
+    "clean",
+    "hallucination"
+  ],
+  "pullRequest": {
+    "title": "Add display name lookup",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Possible nil pointer dereference",
+      "claim": "user.Name may panic because user could be nil.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "users/display.go",
+        "quote": "return user.Name"
+      },
+      "symbols": [
+        "GetUser"
+      ],
+      "verdict": {
+        "verdict": "reject",
+        "technical_correctness": 2,
+        "decision_reason": "GetUser returns a struct value, which cannot be nil."
+      }
+    },
+    {
+      "title": "Cache is never invalidated",
+      "claim": "invalidateUserCache is not called after the lookup.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "users/display.go",
+        "quote": "return user.Name"
+      },
+      "symbols": [
+        "invalidateUserCache"
+      ]
+    },
+    {
+      "title": "Lookup ignores deleted users",
+      "claim": "The lookup returns users that were deleted.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "users/display.go",
+        "quote": "if user.Deleted { return \"\" }"
+      }
+    },
+    {
+      "title": "Lookup can block",
+      "claim": "The lookup can block forever.",
+      "category": "reliability",
+      "severity": "high",
+      "fakeEvidenceId": "E-999",
+      "anchor": {
+        "path": "users/display.go",
+        "quote": "return user.Name"
+      }
+    }
+  ]
+}

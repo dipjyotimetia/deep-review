@@ -1,0 +1,67 @@
+name: Deep Review
+description: Evidence-grounded AI code review. Findings are published only after they survive independent verification.
+author: dipjyotimetia
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  github-token:
+    description: Token that can read contents and write pull request comments
+    required: true
+  anthropic-api-key:
+    description: Anthropic API key. The review is skipped when it is empty.
+    required: true
+  profile:
+    description: economy, balanced or deep. Overrides the configuration file.
+    default: ""
+  max-cost-usd:
+    description: Upper limit for model spending in one review. Overrides the configuration file.
+    default: ""
+  config-path:
+    description: Path of the configuration file. It is always read from the target branch.
+    default: .github/ai-review.yml
+  bot-login:
+    description: Account that owns the comments. Change it when github-token belongs to a GitHub App or a user.
+    default: github-actions[bot]
+  dry-run:
+    description: Review without writing to the pull request
+    default: "false"
+  force:
+    description: Review everything again, even if this commit was already reviewed
+    default: "false"
+
+outputs:
+  status:
+    description: complete, partial, skipped, failed or stale
+    value: ${{ steps.review.outputs.status }}
+  findings:
+    description: Number of findings published by this run
+    value: ${{ steps.review.outputs.findings }}
+  cost-usd:
+    description: Model cost of this run
+    value: ${{ steps.review.outputs.cost-usd }}
+  report-path:
+    description: JSON report with every decision. It contains no source code.
+    value: ${{ steps.review.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: 1.4.5
+    - id: review
+      shell: bash
+      # Not the workspace: Bun reads .env and bunfig.toml from the directory it starts in.
+      working-directory: ${{ github.action_path }}
+      run: bun --no-env-file --no-install dist/action.js
+      env:
+        DEEP_REVIEW_GITHUB_TOKEN: ${{ inputs.github-token }}
+        DEEP_REVIEW_ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        DEEP_REVIEW_PROFILE: ${{ inputs.profile }}
+        DEEP_REVIEW_MAX_COST_USD: ${{ inputs.max-cost-usd }}
+        DEEP_REVIEW_CONFIG_PATH: ${{ inputs.config-path }}
+        DEEP_REVIEW_BOT_LOGIN: ${{ inputs.bot-login }}
+        DEEP_REVIEW_DRY_RUN: ${{ inputs.dry-run }}
+        DEEP_REVIEW_FORCE: ${{ inputs.force }}
