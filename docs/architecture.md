@@ -19,6 +19,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 | `ranking`, `policy` | Duplicates, score, gates, limits |
 | `budget`, `models` | Reservations, prices, provider adapters |
 | `github` | API client, comments, hidden state, reconciliation |
+| `walkthrough` | Explains larger changes in the Artifacts tab |
 | `security` | Redaction, sanitising of untrusted text |
 | `report`, `telemetry` | JSON report, SARIF in and out, OTLP export |
 | `reproduce` | Writes tests, runs them in a sandbox, confirms the result |
@@ -27,7 +28,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 ## Invariants
 
 1. `spent + reserved <= limit` whenever a request is granted. No reservation, no request.
-2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect. Rules that use types and results of other linters are never proof.
+2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect. Rules that use types and results of other linters are never proof. The walkthrough is not judged, so it is told to report no defects and says that nobody verified it.
 3. Models name evidence by ID and quote source lines. Paths, line numbers and commits come from our own data.
 4. Configuration and conventions come from the target branch.
 5. A review that did not cover everything says so. The next run builds on the units that were finished, and on nothing else.
@@ -92,6 +93,12 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 **A fix needs evidence too.** An earlier finding is only checked again if the code it depends on changed, and it only counts as fixed when the judge cites the code that shows it. Any doubt leaves the comment open. A thread that a person resolved is never touched. A fixed finding that comes back is reported again.
 
 **A person decides, a reason is checked.** "Won't fix" and "false positive" are recognised by fixed patterns at the start of a reply and take effect without a model, just like resolving the thread. Every other reply that gives a reason goes to the judge as untrusted text, together with the code and its callers. Only an answer that cites code can withdraw a finding, so a confident reply alone changes nothing. The answer is written into our own comment and each reply is weighed once. A closed finding still counts as reported, so it does not come back.
+
+**The walkthrough explains and does not judge.** Reviewers of a large change first have to find out what it does, and comments on defects do not help with that. The walkthrough is kept apart from the findings because nothing verifies its prose: it has its own place, it says so, and its prompt rules out defects. The model cites evidence IDs, and a stop without a real place is dropped. Links, lines and the names in the diagram come from our own data. Code decides from the size and spread of the change whether to ask, so small changes cost nothing, and the model can still answer that the diff explains itself. It is written after the findings are published, with what is left of the budget, so they never wait for it, and when it fails the review is just as complete.
+
+**Markdown and not HTML.** Artifacts can be interactive HTML pages. Text that a pull request can steer is much harder to make safe there, and the sanitising for comments already covers Markdown.
+
+**A walkthrough for every reviewed commit.** GitHub shows the artifacts of the current head commit, so an old one disappears after a push. Attaching the old text to the new commit would claim something that nobody checked. The new one covers the whole pull request, also the parts that the review itself did not repeat.
 
 **Type checking without a build.** TypeScript is checked by the compiler's own API in a separate process, with files from git objects and a time limit. Nothing is installed, so types from packages are unknown and the rules stay silent about them. Other languages would need their build, which must not run in this job. Their linters can run elsewhere and hand over SARIF.
 

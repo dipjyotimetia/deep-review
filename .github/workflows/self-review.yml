@@ -1,26 +1,31 @@
 name: Review
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  # GitHub blocks pull_request_target on public repositories by default.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
   pull-requests: write
 concurrency:
-  # Other labels get a group of their own, so that they do not cancel a review that is running.
-  group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name != 'ai-review-approved' && format('-{0}', github.run_id) || '' }}
+  group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   review:
-    if: github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'ai-review-approved')
+    # The plan is the owner's, for their own work only. Forks and Dependabot would not get the token either.
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
       # The default branch is trusted here. Other repositories should pin a commit SHA.
       - id: review
         uses: dipjyotimetia/deep-review@main
         with:
           github-token: ${{ github.token }}
-          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          provider: claude-code
+          profile: balanced
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       - if: always() && steps.review.outputs.report-path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

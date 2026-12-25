@@ -45,10 +45,13 @@ async function main(): Promise<void> {
   const cancel = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
 
-  const { report, summary, sarif, plan } = await reviewPullRequest({
+  const webUrl = `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}`;
+  const dryRun = env("DEEP_REVIEW_DRY_RUN") === "true";
+  const { report, summary, sarif, plan, walkthrough } = await reviewPullRequest({
     github: new GitHubClient(token, repository, number, env("GITHUB_API_URL") || undefined),
     repository,
-    gitRemote: `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}.git`,
+    gitRemote: `${webUrl}.git`,
+    webUrl,
     gitToken: token,
     configPath: env("DEEP_REVIEW_CONFIG_PATH") || ".github/ai-review.yml",
     overrides: {
@@ -59,7 +62,7 @@ async function main(): Promise<void> {
     },
     bot: env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]",
     pushed,
-    dryRun: env("DEEP_REVIEW_DRY_RUN") === "true",
+    dryRun,
     force: env("DEEP_REVIEW_FORCE") === "true",
     linters: await readSarif(env("DEEP_REVIEW_SARIF_FILES").split("\n").map((p) => p.trim()).filter(Boolean).map((p) => resolve(env("GITHUB_WORKSPACE") || ".", p))),
     telemetry: new Telemetry(),
@@ -79,7 +82,12 @@ async function main(): Promise<void> {
   const planPath = plan ? join(env("RUNNER_TEMP") || ".", "deep-review-plan.json") : "";
   if (plan) await Bun.write(planPath, JSON.stringify(plan));
   core.setOutput("reproduction-plan-path", planPath);
-  if (env("GITHUB_STEP_SUMMARY")) await core.summary.addRaw(summary.replace(/<!--[\s\S]*?-->\s*$/, ""), true).write();
+  if (env("GITHUB_STEP_SUMMARY")) {
+    core.summary.addRaw(summary.replace(/<!--[\s\S]*?-->\s*$/, ""), true);
+    // Otherwise it is in the Artifacts tab.
+    if (dryRun && walkthrough) core.summary.addRaw(`\n${walkthrough}`, true);
+    await core.summary.write();
+  }
 
   const collector = otlpTarget(process.env);
   const problem = collector && (await exportOtlp(report, collector));

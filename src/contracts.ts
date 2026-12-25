@@ -188,6 +188,23 @@ export const ReproductionSchema = z.object({
   test_code: z.string().describe("Complete contents of the test file, or empty"),
 });
 
+/** Explains the change to its reviewer. `useful` comes last, because the model decides it after it has read everything. */
+export const WalkthroughSchema = z.object({
+  overview: z.string(),
+  behaviour: z.array(z.object({ area: z.string(), before: z.string(), after: z.string() })),
+  stops: z.array(
+    z.object({
+      title: z.string().describe("Under 10 words"),
+      evidence_ids: z.array(z.string()).describe("The places to read at this stop"),
+      explanation: z.string().describe("Two to four sentences"),
+      check: z.string().describe("One thing to try or confirm, or empty"),
+    }),
+  ),
+  flow: z.array(z.object({ from: z.string().describe("Evidence ID"), to: z.string().describe("Evidence ID"), label: z.string().describe("What moves, in a few words") })),
+  useful: z.boolean(),
+});
+export type WalkthroughReply = z.infer<typeof WalkthroughSchema>;
+
 export const RerankSchema = z.object({
   ordered_ids: z.array(z.string()),
   duplicates: z.array(z.object({ id: z.string(), duplicate_of: z.string() })),

@@ -116,8 +116,8 @@ export async function eligibleFiles(all: FileDiff[], input: CoverageInput, cover
 /** What to review, and what an earlier review of this pull request already did. */
 export interface Work {
   units: ChangeUnit[];
-  /** Keys of the units that stay finished. */
-  carried: string[];
+  /** Units that stay finished. */
+  carried: ChangeUnit[];
   /** Keys of units that a later push left alone, together with everything that they use. */
   untouched: ReadonlySet<string>;
 }
@@ -147,9 +147,10 @@ export async function classify(files: FileDiff[], input: CoverageInput, coverage
   }
   coverage.unitsEligible = kept.length;
   const again = new Set(kept);
+  const numbered = (list: typeof found, prefix: "U" | "C"): ChangeUnit[] => list.map((u, i) => ({ ...u, id: `${prefix}-${String(i + 1).padStart(3, "0")}` }));
   return {
-    units: kept.map((u, i) => ({ ...u, id: `U-${String(i + 1).padStart(3, "0")}` })),
-    carried: found.filter((u) => !again.has(u)).map((u) => u.key),
+    units: numbered(kept, "U"),
+    carried: numbered(found.filter((u) => !again.has(u)), "C"),
     untouched,
   };
 }

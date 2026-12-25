@@ -7,7 +7,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ModelRequest<T> {
   /** What the call is for. Used in metrics and by the scripted provider. */
-  task: "generate" | "direct-review" | "overview" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "match";
+  task: "generate" | "direct-review" | "overview" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "explain" | "match";
   provider: ProviderId;
   model: string;
   effort: Effort;

@@ -184,6 +184,8 @@ export const ConfigSchema = z.strictObject({
   publication: z
     .strictObject({
       "update-summary": z.boolean().default(true),
+      /** Explain the change in the pull request's Artifacts tab. "auto" leaves out changes that explain themselves. */
+      walkthrough: z.enum(["off", "auto", "always"]).default("auto"),
     })
     .prefault({}),
   /** Tests for serious findings. They run in a separate job, see docs/reproduction.md. */

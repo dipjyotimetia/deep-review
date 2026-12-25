@@ -6,13 +6,11 @@ import { parseConfig } from "../src/config/load.ts";
 import { loadCases, runCase, stability } from "../src/evals/harness.ts";
 import { RevalidationSchema, VerdictSchema } from "../src/contracts.ts";
 import { ProviderError, type ModelProvider } from "../src/models/provider.ts";
-import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/review.ts";
-import { Telemetry } from "../src/telemetry/telemetry.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { responses } from "../src/github/replies.ts";
 import { renderSummary } from "../src/github/render.ts";
 import { findingMark, markDone, previousSummary, summaryMark, type KnownFinding } from "../src/github/metadata.ts";
-import { BOT, FakeGitHub, finding, TestRepo, type Files } from "./helpers.ts";
+import { BOT, finding, openPullRequest, TestRepo, type Files } from "./helpers.ts";
 
 const BASE = `export function total(price: number, discount: number): number {
   return price - discount;
@@ -43,31 +41,8 @@ async function setup(head: Files = { "src/total.ts": HEAD }, base: Files = {}, f
   // The compiler takes a second for each review, and the rules that need it have their own tests.
   const repo = await TestRepo.create({ "src/total.ts": BASE, ".github/ai-review.yml": "verification: {type-analysis: false}\n", ...base });
   cleanup.push(repo.dispose);
-  const baseSha = await repo.git("rev-parse", "HEAD");
-  await repo.git("checkout", "-q", "-b", "feature");
-  const headSha = await repo.commit(head);
-  const github = new FakeGitHub(
-    { number: 7, title: "Change total", body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [], isPublic: false },
-    (a, b) => repo.git("merge-base", a, b),
-  );
   const provider = new ScriptedProvider(findings);
-  const run = (over: Partial<ReviewOptions> = {}) =>
-    reviewPullRequest({
-      github,
-      repository: "o/r",
-      gitRemote: `file://${repo.path}`,
-      gitToken: null,
-      configPath: ".github/ai-review.yml",
-      overrides: {},
-      bot: "github-actions[bot]",
-      dryRun: false,
-      force: false,
-      telemetry: new Telemetry("error"),
-      signal: new AbortController().signal,
-      createProvider: () => provider,
-      retryBackoffMs: 1,
-      ...over,
-    });
+  const { github, run } = await openPullRequest(repo, head, provider, "Change total");
   return { repo, github, provider, run };
 }
 

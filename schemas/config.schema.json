@@ -641,6 +641,15 @@
         "update-summary": {
           "default": true,
           "type": "boolean"
+        },
+        "walkthrough": {
+          "default": "auto",
+          "type": "string",
+          "enum": [
+            "off",
+            "auto",
+            "always"
+          ]
         }
       },
       "additionalProperties": false

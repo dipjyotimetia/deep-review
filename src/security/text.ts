@@ -37,6 +37,8 @@ const escapeProse = (text: string): string =>
     .replace(/`/g, "'")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+    // What is left could still be a nested link, or define a target for "[x]" anywhere in the document.
+    .replace(/\](?=[(:[])/g, "]\u2060")
     .replace(/\b(?:https?|ftp|javascript|data|vbscript):\S+/gi, "[link removed]")
     .replace(/\bwww\.\S+/gi, "[link removed]")
     .replace(/&/g, "&amp;")
@@ -72,6 +74,10 @@ export function safeMarkdown(text: string, maxLength = 1200): string {
 
 export const safeInline = (text: string, maxLength = 160): string =>
   safeMarkdown(text.replace(/\s+/g, " "), maxLength).replace(/[*_]{2,}/g, "");
+
+/** For the inside of a diagram, where quotes, brackets and semicolons are syntax. */
+export const safeLabel = (text: string): string =>
+  redactSecrets(revealInvisible(text)).replace(/[^\p{L}\p{N} ._/$-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
 
 /** A path is the author's choice of characters, so it cannot be trusted inside Markdown either. */
 export const safeCode = (text: string): string => `\`${revealInvisible(text).replace(/[`\n\r<>]/g, "\u25A1").slice(0, 300)}\``;

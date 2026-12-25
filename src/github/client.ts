@@ -97,6 +97,17 @@ export class GitHubClient implements GitHubPort {
     await this.write((request) => this.octokit.graphql("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }", { id, request }));
   }
 
+  /**
+   * In public preview, so Octokit has no method for it yet.
+   * https://docs.github.com/en/rest/pulls/artifacts#create-or-update-a-pull-request-artifact
+   */
+  async putArtifact(name: string, body: string, commitSha: string): Promise<number> {
+    const { data } = await this.write((request) =>
+      this.octokit.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}", { ...this.target, pull_number: this.number, name, type: "generic", body, commit_oid: commitSha, request }),
+    );
+    return (data as { number: number }).number;
+  }
+
   private async all(
     fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string; type?: string } | null; author_association?: string; in_reply_to_id?: number; pull_request_url?: string; reactions?: { "+1": number; "-1": number } }[] }>,
     maxPages = Infinity,
@@ -135,9 +146,9 @@ export class GitHubClient implements GitHubPort {
   }
 
   /** Writes are attempted once. The publisher looks at what exists before it decides to try again. */
-  private async write(run: (request: { signal: AbortSignal }) => Promise<unknown>): Promise<void> {
+  private async write<T>(run: (request: { signal: AbortSignal }) => Promise<T>): Promise<T> {
     try {
-      await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
+      return await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (error) {
       throw toGitHubError(error);
     }

@@ -72,4 +72,6 @@ export interface GitHubPort {
   updateReviewComment(id: number, body: string): Promise<void>;
   reviewThreads(): Promise<ReviewThread[]>;
   resolveThread(id: string): Promise<void>;
+  /** Creates or replaces our Markdown artifact with this name, for one commit. Returns its number in the pull request. */
+  putArtifact(name: string, body: string, commitSha: string): Promise<number>;
 }

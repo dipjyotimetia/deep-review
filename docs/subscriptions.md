@@ -10,7 +10,7 @@ API keys are the better choice for a team. Vendors recommend them for automation
 | `codex` | ChatGPT | Trusted private automation. **Not for public repositories**, so Deep Review skips the review there. [Guide](https://learn.chatgpt.com/docs/auth/ci-cd-auth) |
 | `copilot` | GitHub Copilot | Made for GitHub Actions. [Guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions) |
 
-The defaults use many small requests. With a plan, start with `profile: economy`.
+The defaults use many small requests. `profile: economy` uses less of a plan, but its limit can run out before a finding is judged, also in a small change. The summary then says that the review is incomplete.
 
 ## GitHub Copilot
 
@@ -45,6 +45,8 @@ steps:
     env:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 ```
+
+[This repository](../.github/workflows/self-review.yml) reviews its owner's pull requests this way.
 
 ## ChatGPT
 

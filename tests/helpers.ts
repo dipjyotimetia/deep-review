@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import { git } from "../src/evals/harness.ts";
 import type { ApprovedFinding, ChangeUnit, Verdict } from "../src/contracts.ts";
 import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest, type ReviewThread } from "../src/github/port.ts";
+import type { ModelProvider } from "../src/models/provider.ts";
+import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/review.ts";
+import { Telemetry } from "../src/telemetry/telemetry.ts";
 
 export type Files = Record<string, string | null>;
 
@@ -91,9 +94,46 @@ export class FakeGitHub implements GitHubPort {
     if (!this.mayResolve) throw new GitHubError("forbidden", "rejected", null);
     this.resolved.push(id);
   }
+  artifacts: { name: string; body: string; commitSha: string }[] = [];
+  hasArtifacts = true;
+  async putArtifact(name: string, body: string, commitSha: string) {
+    if (!this.hasArtifacts) throw new GitHubError("not found", "rejected", 404);
+    this.artifacts.push({ name, body, commitSha });
+    return 4;
+  }
   async updateIssueComment(id: number, body: string) {
     this.comments.find((c) => c.id === id)!.body = body;
   }
+}
+
+/** Commits `head` on a branch, and reviews it as a pull request against what the repository holds now. */
+export async function openPullRequest(repo: TestRepo, head: Files, provider: ModelProvider, title: string) {
+  const baseSha = await repo.git("rev-parse", "HEAD");
+  await repo.git("checkout", "-q", "-b", "feature");
+  const headSha = await repo.commit(head);
+  const github = new FakeGitHub(
+    { number: 7, title, body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [], isPublic: false },
+    (a, b) => repo.git("merge-base", a, b),
+  );
+  const run = (over: Partial<ReviewOptions> = {}) =>
+    reviewPullRequest({
+      github,
+      repository: "o/r",
+      gitRemote: `file://${repo.path}`,
+      webUrl: "https://github.com/o/r",
+      gitToken: null,
+      configPath: ".github/ai-review.yml",
+      overrides: {},
+      bot: BOT,
+      dryRun: false,
+      force: false,
+      telemetry: new Telemetry("error"),
+      signal: new AbortController().signal,
+      createProvider: () => provider,
+      retryBackoffMs: 1,
+      ...over,
+    });
+  return { github, run };
 }
 
 export const verdict = (over: Partial<Verdict> = {}): Verdict => ({

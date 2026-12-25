@@ -19,6 +19,7 @@ const OUTPUT: Record<ModelRequest<unknown>["task"], number> = {
   rerank: 300,
   revalidate: 800,
   reproduce: 1500,
+  explain: 1500,
   match: 300,
 };
 /** What each further finding in a call adds. */
@@ -61,6 +62,8 @@ export class StandInProvider implements ModelProvider {
         const judgements = [...user.matchAll(/^Proposed finding (F-(\d+)):[\s\S]*?^Anchored at: (E-\d+)/gm)].map((m) => judgement(m[1]!, m[3]!, Number(m[2]) % 5 < ACCEPTED_OF_FIVE));
         return { value: { judgements }, findings: judgements.length };
       }
+      case "explain":
+        return { value: { overview: "", behaviour: [], stops: [], flow: [], useful: false }, findings: 1 };
       default:
         throw new Error(`A replay has no reply for ${task}`);
     }
@@ -133,6 +136,8 @@ export async function replay(repo: GitRepo, { sha, parent, lines }: { sha: strin
     pullRequest: { title: "", body: "" },
     retryBackoffMs: 1,
   });
+  // Part of what a real review costs.
+  await result.explain();
   return { commit: sha, lines, complete: result.status === "complete", reasons: result.statusReasons, calls: result.budget.calls, costMicros: result.budget.spentMicros };
 }
 

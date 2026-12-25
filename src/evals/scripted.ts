@@ -94,6 +94,12 @@ export class ScriptedProvider implements ModelProvider {
         return { matches: [] };
       case "reproduce":
         return { possible: this.test !== "", test_code: this.test };
+      case "explain": {
+        // One stop for each place, and one that cites something it was never shown.
+        const ids = evidence.map((e) => e.id);
+        const stop = (id: string) => ({ title: `Stop at ${id}`, evidence_ids: [id], explanation: "This is where the change continues.", check: "" });
+        return { overview: "The change does several things.", behaviour: [], stops: ["E-999", ...ids].map(stop), flow: ids.slice(1).map((to, i) => ({ from: ids[i], to, label: "calls" })), useful: true };
+      }
       case "rerank":
         return { ordered_ids: [...request.user.matchAll(/^(F-\d+) \(/gm)].map((m) => m[1]), duplicates: [] };
       case "judge":

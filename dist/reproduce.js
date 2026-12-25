@@ -5758,6 +5758,10 @@ class GitHubClient {
   async resolveThread(id) {
     await this.write((request) => this.octokit.graphql("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }", { id, request }));
   }
+  async putArtifact(name, body, commitSha) {
+    const { data } = await this.write((request) => this.octokit.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}", { ...this.target, pull_number: this.number, name, type: "generic", body, commit_oid: commitSha, request }));
+    return data.number;
+  }
   async all(fetchPage, maxPages = Infinity) {
     const out = [];
     for (let page = 1;; page++) {
@@ -5794,7 +5798,7 @@ class GitHubClient {
   }
   async write(run) {
     try {
-      await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
+      return await run({ signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (error) {
       throw toGitHubError(error);
     }
@@ -12167,6 +12171,18 @@ var ReproductionSchema = object({
   possible: boolean2(),
   test_code: string2().describe("Complete contents of the test file, or empty")
 });
+var WalkthroughSchema = object({
+  overview: string2(),
+  behaviour: array(object({ area: string2(), before: string2(), after: string2() })),
+  stops: array(object({
+    title: string2().describe("Under 10 words"),
+    evidence_ids: array(string2()).describe("The places to read at this stop"),
+    explanation: string2().describe("Two to four sentences"),
+    check: string2().describe("One thing to try or confirm, or empty")
+  })),
+  flow: array(object({ from: string2().describe("Evidence ID"), to: string2().describe("Evidence ID"), label: string2().describe("What moves, in a few words") })),
+  useful: boolean2()
+});
 var RerankSchema = object({
   ordered_ids: array(string2()),
   duplicates: array(object({ id: string2(), duplicate_of: string2() }))
@@ -12336,7 +12352,7 @@ function redactSecrets(text) {
   return out.replace(ASSIGNED_SECRET, "$1[REDACTED]$3");
 }
 var revealInvisible = (text) => text.replace(INVISIBLE, "\u25A1").replace(CONTROL, "\u25A1");
-var escapeProse = (text) => text.replace(/`/g, "'").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1").replace(/\b(?:https?|ftp|javascript|data|vbscript):\S+/gi, "[link removed]").replace(/\bwww\.\S+/gi, "[link removed]").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@(?=[A-Za-z0-9])/g, "@\u2060").replace(/#(?=\d)/g, "#\u2060").replace(/\bGH-(?=\d)/gi, "GH\u2060-");
+var escapeProse = (text) => text.replace(/`/g, "'").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1").replace(/\](?=[(:[])/g, "]\u2060").replace(/\b(?:https?|ftp|javascript|data|vbscript):\S+/gi, "[link removed]").replace(/\bwww\.\S+/gi, "[link removed]").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@(?=[A-Za-z0-9])/g, "@\u2060").replace(/#(?=\d)/g, "#\u2060").replace(/\bGH-(?=\d)/gi, "GH\u2060-");
 function safeMarkdown(text, maxLength = 1200) {
   let out = redactSecrets(revealInvisible(text)).replace(/\r/g, "");
   if (out.length > maxLength)
@@ -12346,6 +12362,7 @@ function safeMarkdown(text, maxLength = 1200) {
 `).trim();
 }
 var safeInline = (text, maxLength = 160) => safeMarkdown(text.replace(/\s+/g, " "), maxLength).replace(/[*_]{2,}/g, "");
+var safeLabel = (text) => redactSecrets(revealInvisible(text)).replace(/[^\p{L}\p{N} ._/$-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
 var safeCode = (text) => `\`${revealInvisible(text).replace(/[`\n\r<>]/g, "\u25A1").slice(0, 300)}\``;
 
 // src/reproduce/contracts.ts

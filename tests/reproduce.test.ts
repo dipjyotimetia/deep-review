@@ -34,7 +34,7 @@ async function reviewed() {
     TEST,
   );
   const outcome = await reviewPullRequest({
-    github, repository: "o/r", gitRemote: `file://${repo.path}`, gitToken: null, configPath: ".github/ai-review.yml", overrides: {}, bot: "github-actions[bot]",
+    github, repository: "o/r", gitRemote: `file://${repo.path}`, webUrl: "https://github.com/o/r", gitToken: null, configPath: ".github/ai-review.yml", overrides: {}, bot: "github-actions[bot]",
     dryRun: false, force: false, telemetry: new Telemetry("error"), signal, createProvider: () => provider,
   });
   return { repo, github, plan: outcome.plan! };
