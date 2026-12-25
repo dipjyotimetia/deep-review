@@ -3,12 +3,14 @@ import type { Config } from "../config/schema.ts";
 import type { ReviewSnapshot } from "../contracts.ts";
 import { estimateTokens } from "../evidence/store.ts";
 import { GitRepo } from "../git/repo.ts";
-import { feedbackOn, knownFindings, previousSummary, type SummaryState } from "../github/metadata.ts";
-import type { GitHubPort, PullRequest } from "../github/port.ts";
+import { lessons, type Lesson } from "../github/lessons.ts";
+import { feedbackOn, knownFindings, mistakes, previousSummary, type SummaryState } from "../github/metadata.ts";
+import { GitHubError, type GitHubPort, type PullRequest } from "../github/port.ts";
 import { isCurrent, publishFindings, publishFollowUps, publishSummary, type FollowUps, type PublicationResult } from "../github/publisher.ts";
 import { renderSummary } from "../github/render.ts";
 import { responses, type Argument, type Response } from "../github/replies.ts";
 import type { ModelProvider } from "../models/provider.ts";
+import { relocate } from "../ranking/relocate.ts";
 import { sha256 } from "../security/hash.ts";
 import { revealInvisible } from "../security/text.ts";
 import { PlanSchema, type Plan } from "../reproduce/contracts.ts";
@@ -19,6 +21,7 @@ import { buildReport, evidenceView, type ReviewReport } from "../telemetry/repor
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { ENGINE_VERSION, POLICY_VERSION } from "../version.ts";
 import { runPipeline } from "./pipeline.ts";
+import { readKeys, toState, type Resume } from "./progress.ts";
 
 const MAX_RULES_TOKENS = 4000;
 
@@ -33,6 +36,8 @@ export interface ReviewOptions {
   bot: string;
   dryRun: boolean;
   force: boolean;
+  /** The review was started by a push to an open pull request, and the next push may be close behind. */
+  pushed?: boolean;
   telemetry: Telemetry;
   signal: AbortSignal;
   createProvider: (config: Config) => ModelProvider;
@@ -96,6 +101,13 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       throw error;
     }
 
+    const settle = options.pushed ? config.review["settle-seconds"] * 1000 : 0;
+    if (settle > 0) {
+      telemetry.log("info", "waiting for further pushes", { seconds: settle / 1000 });
+      await pause(settle, options.signal);
+      if (options.signal.aborted || (await github.pullRequest()).headSha !== pr.headSha) return skip("a newer push replaced this commit");
+    }
+
     const rulesText = await loadRules(repo, pr.baseSha, config.rules);
     const snapshot: ReviewSnapshot = Object.freeze({
       repositoryId: pr.baseRepoId,
@@ -114,8 +126,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     for (const sha of [mergeBaseSha, pr.headSha]) {
       if (!(await repo.tryFetch(sha))) throw new Error(`Could not fetch commit ${sha.slice(0, 12)}`);
     }
-    const since = options.force ? null : await incrementalStart(previous?.state ?? null, snapshot, config, repo);
-    timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 - (Date.now() - telemetry.startedAt));
+    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo);
+    timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 + settle - (Date.now() - telemetry.startedAt));
 
     const comments = await github.reviewComments();
     const known = knownFindings(comments, bot);
@@ -133,7 +145,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       return !decision;
     });
 
-    telemetry.log("info", "review started", { pullRequest: pr.number, head: pr.headSha, mergeBase: mergeBaseSha, incremental: since !== null });
+    telemetry.log("info", "review started", { pullRequest: pr.number, head: pr.headSha, mergeBase: mergeBaseSha, incremental: resume !== null });
     const result = await telemetry.span("review.run", async () =>
       runPipeline({
         snapshot,
@@ -144,8 +156,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
         telemetry,
         signal,
         pullRequest: { title: pr.title, body: pr.body },
-        since,
-        known,
+        resume,
+        known: await relocate(known, repo, snapshot.headSha),
         open,
         arguments: weigh,
         linters: options.linters ?? [],
@@ -173,7 +185,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     }
 
     const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result, feedback, decided.length + result.answers.filter((a) => a.withdrawn).length);
-    const unposted = publication.unattached.length + result.overflow.length;
+    const learned = options.dryRun || !config.review["read-replies"] ? [] : await learn(github, pr.number, bot, new Set(decided.map((d) => d.finding.commentId).concat(result.answers.filter((a) => a.withdrawn).map((a) => a.finding.commentId))));
     const summary = renderSummary(
       report,
       {
@@ -183,12 +195,12 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
         config: snapshot.configDigest,
         engine: ENGINE_VERSION,
         policy: POLICY_VERSION,
-        // Anything short of complete makes the next run start over.
         complete: result.status === "complete",
-        ...(unposted > 0 ? { unposted } : {}),
+        ...toState(result.progress, [...publication.unattached, ...result.overflow]),
       },
       publication.unattached,
       result.overflow,
+      learned,
     );
     if (!options.dryRun && config.publication["update-summary"]) await publishSummary(github, summary, bot, options.retryBackoffMs);
     const posted = new Set(publication.posted.map((f) => f.fingerprint));
@@ -236,12 +248,41 @@ function whyNotReviewed(pr: PullRequest, config: Config): string | null {
 }
 
 /**
- * A partial, reconfigured or rebased review cannot be continued, because nobody vouches for the rest. Neither can
- * one that verified more than it commented on: the next summary replaces the only place that mentions those findings.
+ * Where to go on. With other settings, or after a rebase, nobody vouches for what was reviewed before. What the
+ * judge turned down is still worth knowing then, because it is only used for code that has not changed.
  */
-async function incrementalStart(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo): Promise<string | null> {
-  if (config.review.mode !== "incremental" || !previous?.complete || previous.unposted) return null;
-  if (previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion || previous.mergeBase !== now.mergeBaseSha) return null;
-  if (previous.head === now.headSha) return null;
-  return (await repo.tryFetch(previous.head)) ? previous.head : null;
+async function resumeFrom(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo): Promise<Resume | null> {
+  if (!previous || previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion) return null;
+  if (!(await repo.tryFetch(previous.head))) return null;
+  const { head, rejected = [] } = previous;
+  if (config.review.mode !== "incremental" || previous.mergeBase !== now.mergeBaseSha) return { head, done: new Set(), rejected };
+  // Without a list, everything was finished.
+  return { head, done: previous.done === undefined ? "all" : readKeys(previous.done), rejected };
+}
+
+/** Only asks for other pull requests when somebody has just turned down a finding in this one. */
+async function learn(github: GitHubPort, number: number, bot: string, now: ReadonlySet<number>): Promise<Lesson[]> {
+  if (now.size === 0) return [];
+  try {
+    const here = mistakes(await github.reviewComments(), bot, number).filter((m) => now.has(m.commentId));
+    if (here.length === 0) return [];
+    return lessons(here, mistakes(await github.recentReviewComments(), bot).filter((m) => !now.has(m.commentId)));
+  } catch (error) {
+    // Only a hint. A review does not fail over it.
+    if (error instanceof GitHubError) return [];
+    throw error;
+  }
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) done();
+  });
 }

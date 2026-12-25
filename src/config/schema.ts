@@ -37,6 +37,8 @@ export const ConfigSchema = z.strictObject({
       profile: z.enum(PROFILES).default("balanced"),
       mode: z.enum(["incremental", "full"]).default("incremental"),
       "review-drafts": z.boolean().default(false),
+      /** After a push, wait this long for the next one. The workflow cancels a review that a newer push replaces. */
+      "settle-seconds": z.int().min(0).max(600).default(30),
       "max-inline-comments": z.int().min(0).max(50).default(10),
       "max-comments-per-file": z.int().min(1).max(50).default(3),
       "critical-ignores-limits": z.boolean().default(true),
@@ -116,7 +118,8 @@ export const ConfigSchema = z.strictObject({
       "require-independent-judge": z.boolean().default(true),
       "require-regression-relevance": z.boolean().default(true),
       "reject-unresolved-assumptions": z.boolean().default(true),
-      "max-context-expansions": z.int().min(0).max(1).default(1),
+      /** How many times the judge may ask for more code. */
+      "max-context-expansions": z.int().min(0).max(3).default(2),
       counterexamples: z.enum(["off", "high-severity", "all"]).default("high-severity"),
       "second-judge": z.enum(["off", "critical", "high-and-critical"]).default("critical"),
       "semantic-rerank": z.boolean().default(false),

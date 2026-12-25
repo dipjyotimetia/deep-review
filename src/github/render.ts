@@ -1,6 +1,8 @@
+import type { SkippedFile } from "../orchestrator/coverage.ts";
 import { SEVERITIES, type ApprovedFinding } from "../contracts.ts";
 import type { EvidenceStoreView, ReviewReport } from "../telemetry/report.ts";
 import { safeCode, safeInline, safeMarkdown } from "../security/text.ts";
+import type { Lesson } from "./lessons.ts";
 import { findingMark, summaryMark, type SummaryState } from "./metadata.ts";
 
 const LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low" } as const;
@@ -14,7 +16,7 @@ export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView, h
     .filter((e) => e !== null)
     .slice(0, 6)
     .map((e) => `- ${safeCode(`${e.path}:${e.lines}`)}${e.revision === "base" ? " (before this change)" : ""}`);
-  const how = f.evidenceLevel === "E4" ? "Proven by a static rule" : f.judgements > 1 ? "Checked twice" : "Independently checked";
+  const how = f.evidenceLevel === "E4" ? "Proven by a static rule" : f.judgements < 2 ? "Independently checked" : new Set(f.judges).size > 1 ? "Checked by two models" : "Checked twice by the same model";
   return [
     `**${LABEL[f.finalSeverity]}: ${safeInline(f.title)}**`,
     safeMarkdown(f.claim),
@@ -35,11 +37,12 @@ const STATUS_TEXT = {
   stale: "Review out of date",
 } as const;
 
-/** A summary comment has a size limit. */
 const MAX_LISTED = 20;
+/** GitHub refuses comments of more than 65,536 characters. */
+const MAX_COMMENT = 60_000;
 const listed = (f: ApprovedFinding): string => `- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`;
 
-export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = []): string {
+export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = [], learned: Lesson[] = []): string {
   const { coverage: c, findings } = report;
   const lines: string[] = [`### Deep Review: ${STATUS_TEXT[report.status]}`, ""];
   if (report.statusReasons.length > 0) {
@@ -64,6 +67,15 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
     lines.push("GitHub did not accept a line position for these:", "");
     lines.push(...unattached.map(listed), "");
   }
+  for (const l of learned) {
+    lines.push(
+      `People turned down ${l.findings} similar findings in ${l.pullRequests} pull requests. The last one was: ${safeInline(l.text, 200)}`,
+      "",
+      `If this is meant to be so here, add a line about it to ${safeCode(".github/review-rules.md")} on the target branch, and later reviews will take it into account.`,
+      "",
+    );
+  }
+  if (c) lines.push(...unread(c.skipped));
   if (c && findings) {
     const facts = [
       `${c.filesReviewed} of ${c.filesEligible} files reviewed`,
@@ -75,6 +87,19 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
     ];
     lines.push(`<sub>${facts.filter(Boolean).join(" · ")}. A clean result does not guarantee that there are no defects.</sub>`);
   }
-  if (state) lines.push("", summaryMark(state));
-  return lines.join("\n");
+  if (!state) return lines.join("\n");
+  const text = [...lines, "", summaryMark(state)].join("\n");
+  // Without the details, the next review starts over. That costs money, but a missing summary would too.
+  return text.length <= MAX_COMMENT ? text : [...lines, "", summaryMark({ ...state, done: "", rejected: [] })].join("\n");
+}
+
+/** Nobody should take a clean review for a clean bill for files that it never opened. */
+function unread(skipped: SkippedFile[]): string[] {
+  const list = (files: SkippedFile[]) => [...files.slice(0, MAX_LISTED).map((f) => `- ${safeCode(f.path)}: ${f.reason}`), ...(files.length > MAX_LISTED ? [`- and ${files.length - MAX_LISTED} more in the report`] : [])];
+  const check = skipped.filter((f) => f.check);
+  const rest = skipped.filter((f) => !f.check);
+  return [
+    ...(check.length > 0 ? ["**Not reviewed, please look at these yourself:**", "", ...list(check), ""] : []),
+    ...(rest.length > 0 ? [`<details><summary>${rest.length} other changed file(s) were not reviewed</summary>`, "", ...list(rest), "", "</details>", ""] : []),
+  ];
 }

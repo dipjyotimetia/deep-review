@@ -29,6 +29,9 @@ const RULES: RiskRule[] = [
   { factor: "transaction boundary", score: 65, categories: ["data-integrity"], on: "changed", pattern: /\b(begin_?tx|BeginTx|commit\(|rollback\(|transaction|@Transactional|isolation)\b/i },
   { factor: "outbound call", score: 45, categories: ["reliability"], on: "added", pattern: /\bfetch\(|http\.(Get|Post|Do|NewRequest)|axios|requests\.(get|post|put|delete)|HttpClient|grpc\.(Dial|NewClient)/ },
   { factor: "injection surface", score: 70, categories: ["security"], on: "added", pattern: /\b(exec|eval|system|popen|spawn|execSync|innerHTML|dangerouslySetInnerHTML|shell\s*=\s*True|pickle\.loads|yaml\.load)\b/ },
+  { factor: "request input", score: 60, categories: ["security"], on: "added", pattern: /\b(req|request|ctx)\.(query|params?|body|args|form|files|cookies|headers|GET|POST|FormValue|URL\.Query)\b|\bc\.(Param|Query|PostForm|Bind\w*|ShouldBind\w*)\(|\bparams\[/ },
+  { factor: "endpoint", score: 60, categories: ["security"], on: "added", pattern: /\.(get|post|put|delete|patch|all|route|HandleFunc|Handle)\(\s*["'`]\/|@(Get|Post|Put|Delete|Patch|Request)Mapping/i },
+  { factor: "SQL built from strings", score: 70, categories: ["security", "data-integrity"], on: "added", pattern: /\b(SELECT\b.+\bFROM|INSERT\s+INTO|UPDATE\b.+\bSET|DELETE\s+FROM)\b.*(["'`]\s*[+%]|\$\{|#\{|\.format\()|\bf["'].*\b(SELECT|INSERT|UPDATE|DELETE)\b.*\{/i },
   { factor: "contract definition", score: 65, categories: ["api-compatibility"], on: "changed", pattern: /./, languages: ["protobuf", "graphql"] },
   { factor: "public API or serialisation", score: 40, categories: ["api-compatibility"], on: "changed", pattern: /`json:"|@(Get|Post|Put|Delete|Patch|Request)Mapping|\b(app|router)\.(get|post|put|delete|patch)\(|JsonProperty|serde\(|openapi/i },
   { factor: "infrastructure permissions", score: 75, categories: ["security"], on: "changed", pattern: /\b(iam_|aws_iam|google_\w*iam|Action"?\s*[:=]|cidr_blocks|0\.0\.0\.0\/0|privileged|hostNetwork|runAsUser|cluster-admin|allUsers)/i },
@@ -40,6 +43,12 @@ const RULES: RiskRule[] = [
   { factor: "loop over data access", score: 40, categories: ["performance"], on: "added", pattern: /\bfor\b.*\b(range|of|in)\b/ },
   { factor: "test changed", score: 25, categories: ["test-regressions"], on: "removed", pattern: /\b(assert|expect|require\.\w+|t\.(Error|Fatal)|should)\b/ },
 ];
+
+/**
+ * Asked about every change to code. A missing permission check has no keyword to recognise it by, so the rules above
+ * only add questions and never take one away.
+ */
+const ALWAYS: Category[] = ["correctness", "security", "reliability"];
 
 const isComment = (line: string): boolean => /^\s*(\/\/|#(?!\[)|\*|\/\*|--\s)/.test(line);
 
@@ -66,7 +75,7 @@ export function assessRisk(unit: { path: string; language: string; addedLines: s
   let score = Math.min(100, (scores[0] ?? 15) + 5 * Math.max(0, scores.length - 1));
   // Test code never runs in production. It still gets the cheap pass.
   if (unit.isTest) score = Math.min(score, 30);
-  const categories = new Set<Category>(["correctness", ...matched.flatMap((r) => r.categories)]);
+  const categories = new Set<Category>([...(unit.isTest ? ["correctness" as const] : ALWAYS), ...matched.flatMap((r) => r.categories)]);
   if (unit.isTest) categories.add("test-regressions");
   return { score, factors: matched.map((r) => r.factor), categories: [...categories] };
 }

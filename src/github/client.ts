@@ -3,6 +3,7 @@ import { GitHubError, type Comment, type GitHubPort, type InlineComment, type Pu
 
 const READ_ATTEMPTS = 3;
 const TIMEOUT_MS = 20_000;
+const MAX_RECENT_PAGES = 3;
 const INSIDERS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export class GitHubClient implements GitHubPort {
@@ -51,6 +52,10 @@ export class GitHubClient implements GitHubPort {
     return this.all((page, request) => this.octokit.rest.pulls.listReviewComments({ ...this.target, pull_number: this.number, per_page: 100, page, request }));
   }
 
+  recentReviewComments(): Promise<Comment[]> {
+    return this.all((page, request) => this.octokit.rest.pulls.listReviewCommentsForRepo({ ...this.target, sort: "updated", direction: "desc", per_page: 100, page, request }), MAX_RECENT_PAGES);
+  }
+
   issueComments(): Promise<Comment[]> {
     return this.all((page, request) => this.octokit.rest.issues.listComments({ ...this.target, issue_number: this.number, per_page: 100, page, request }));
   }
@@ -93,22 +98,25 @@ export class GitHubClient implements GitHubPort {
   }
 
   private async all(
-    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string; type?: string } | null; author_association?: string; in_reply_to_id?: number; reactions?: { "+1": number; "-1": number } }[] }>,
+    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string; type?: string } | null; author_association?: string; in_reply_to_id?: number; pull_request_url?: string; reactions?: { "+1": number; "-1": number } }[] }>,
+    maxPages = Infinity,
   ): Promise<Comment[]> {
     const out: Comment[] = [];
     for (let page = 1; ; page++) {
       const { data } = await this.read((request) => fetchPage(page, request));
       for (const c of data) {
+        const pullRequest = Number(/\/pulls\/(\d+)$/.exec(c.pull_request_url ?? "")?.[1]);
         out.push({
           id: c.id,
           author: c.user?.login ?? "",
           body: c.body ?? "",
           reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 },
           ...(c.in_reply_to_id === undefined ? {} : { replyTo: c.in_reply_to_id }),
+          ...(pullRequest > 0 ? { pullRequest } : {}),
           trusted: c.user?.type === "User" && INSIDERS.has(c.author_association ?? ""),
         });
       }
-      if (data.length < 100) return out;
+      if (data.length < 100 || page >= maxPages) return out;
     }
   }
 

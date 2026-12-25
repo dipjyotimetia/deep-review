@@ -48,7 +48,7 @@ export class ModelGateway {
     const prices = this.prices.forProvider(request.provider);
     const subscription = isSubscription(request.provider);
     // Only Anthropic lets us decide what is cached. Elsewhere, any prompt may be written to a cache.
-    const caching = request.cacheSystem || request.provider !== "anthropic";
+    const caching = request.cacheSystem || (request.sharedPrefix ?? 0) > 0 || request.provider !== "anthropic";
     const cost = (outputTokens: number) => prices.worstCaseMicros(request.model, promptTokens, outputTokens, caching);
     let wanted = request.maxOutputTokens;
     let least = Math.ceil(wanted * MIN_OUTPUT_SHARE);

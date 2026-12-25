@@ -13,7 +13,9 @@ Instead of `base/` and `head/`, `case.json` can name a public repository and two
 
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
-`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `earlier` holds a comment from an earlier review with a reply, and whether that reply should make the reviewer take it back.
+`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `unread` names changed files that the summary has to list as not reviewed. A prepared finding can have an `outcome` that it must reach, `asks` for code that the judge must be shown first, and `by: overview` for the pass that compares files. Like a real model, the scripted reviewer only proposes kinds of defects that the prompt asks for.
+
+`earlier` holds a comment from an earlier review with a reply, and whether that reply should make the reviewer take it back.
 
 ## Public benchmarks
 
@@ -39,9 +41,15 @@ These sets also count style, tests and documentation, which this reviewer leaves
 - Precision is `n/a` when nothing was published. A silent reviewer does not have perfect precision.
 - "Judge alone" compares only the judge's decisions with the reference. Low judge precision means that it lets bad proposals through. Low judge recall means that it throws good ones away, and then a better reviewer prompt will not help. Defects without a position are left out.
 - `--runs 3` repeats every case and shows how many gave the same result each time. A difference between two configurations that is smaller than the difference between two runs of one of them means nothing.
+- "At least" is the lower end of a 95% interval. It takes more than 50 findings without a mistake before it says 95%, so a handful of cases proves little.
+- With real models, `evaluate` also shows what other values of `min-quality-score` would have published. The scores are recorded, so trying them costs nothing. Pick a limit on one set of cases and confirm it on another.
 - F0.5 weighs precision more than recall.
 - Reference sets miss real defects. Have a person look at the false positives before you trust the precision figure, and do not let the production judge grade itself. `evaluate` warns when it would.
 
 ## Experiments
 
-`baseline` → `context` → `verified` → `judged` → `adversarial` → `full` add one stage at a time. `single-strong` is one pass of the strong model with the same context. If `full` does not beat it, the extra stages are not worth their cost.
+`baseline` → `context` → `verified` → `judged` → `adversarial` → `direct` → `full` add one stage at a time. `single-strong` is one pass of the strong model with the same context. If `full` does not beat it, the extra stages are not worth their cost. `verdict-first` is `full` with a judge that decides before it gives its reasons. If it is just as good, the order of the fields does not matter for your model.
+
+## Is the budget large enough?
+
+`bun src/cli.ts replay --repo DIR --limit 30` reviews the latest commits of a local repository with stand-in replies of a typical size. It shows how many reviews stay incomplete and what they cost, by size of the change. No model is called, so it says nothing about findings. Compare the token counts with the reports of real reviews before you rely on the amounts.

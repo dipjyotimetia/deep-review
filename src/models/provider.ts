@@ -7,7 +7,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ModelRequest<T> {
   /** What the call is for. Used in metrics and by the scripted provider. */
-  task: "generate" | "direct-review" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "match";
+  task: "generate" | "direct-review" | "overview" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "match";
   provider: ProviderId;
   model: string;
   effort: Effort;
@@ -15,6 +15,8 @@ export interface ModelRequest<T> {
   /** Stable text first. It is the cached prefix. */
   system: string;
   cacheSystem: boolean;
+  /** How many characters at the start of `user` another request of this review repeats. They are cached. */
+  sharedPrefix?: number;
   user: string;
   schema: z.ZodType<T>;
 }

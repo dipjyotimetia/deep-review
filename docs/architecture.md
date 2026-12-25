@@ -30,7 +30,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect. Rules that use types and results of other linters are never proof.
 3. Models name evidence by ID and quote source lines. Paths, line numbers and commits come from our own data.
 4. Configuration and conventions come from the target branch.
-5. A review that did not cover everything says so. `complete` is the only status that lets the next run build on it.
+5. A review that did not cover everything says so. The next run builds on the units that were finished, and on nothing else.
 6. The report and the logs contain locations and decisions, never source code or prompts.
 
 ## Decisions
@@ -40,6 +40,8 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 **Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit. The cost is that very large repositories take longer to fetch.
 
 **Symbol lookup on demand.** An in-memory word index, built from one bulk read of the commit, says which lines use an identifier, and only the files that match are parsed. Large changes ask for thousands of names, and one `git grep` for each took minutes. The index holds at most 32 MB of source, closest to the change first, so context from the far side of a very large repository can be missing. A symbol is only reported as absent after `git grep` has searched everything. Syntax does not prove a call graph, so results are context for the judge and not facts.
+
+**Local variables are not context.** A `const app` in another test's callback says nothing about this one. Leaving them out, showing at most three definitions of one name and counting headers and line numbers cut the prompts for one replayed change to a large test file from 28,000 to 9,000 tokens.
 
 **Relevance.** `0.35 symbol + 0.25 dependency + 0.20 BM25 + 0.15 test + 0.05 proximity`. These are starting values.
 
@@ -55,7 +57,25 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **The judge reasons first and decides last.** Structured output is written in the order of the schema, so the fields for evidence and reason come before the scores, and the verdict comes last. The judge does not learn who proposed a finding or how severe they thought it was. It sees the repository's conventions, because they can show that something is intended.
 
-**Nothing verified gets lost.** Findings over the comment limit, or with a position that GitHub refuses, are listed in the summary. The next summary replaces it, so such a review is not continued: the next push is reviewed from the start.
+**Nothing verified gets lost.** Findings over the comment limit, or with a position that GitHub refuses, are listed in the summary. The next summary replaces it, so their code does not count as finished and is reviewed again.
+
+**A review can be continued.** Before 0.5, anything short of `complete` started over, and a change that was too large for the budget stayed too large. Now the summary's hidden state lists the units that are finished: every planned pass over them succeeded, every finding in them was judged, and every verified one was posted. A unit is a hash of its path, symbol and changed lines. It is reviewed again when it or something it uses changes. Other settings, another version or a rebase start over.
+
+**Files that nobody reads are named.** Every changed file is either reviewed or listed in the report with a reason. Those that can carry a change nobody notices come first in the summary.
+
+**Long changes are split.** A unit covers at most 300 lines, because an evidence item shows at most 400 with the lines around them.
+
+**Every change is checked for correctness, security and reliability.** Keywords only add questions. A missing permission check contains no word to recognise it by.
+
+**One pass compares files.** A reviewer only sees one package, so nobody would notice when two of them contradict each other. The pass sees the changes without their context and is told to leave everything else alone.
+
+**Findings about the same code are judged in one call.** Their evidence overlaps and makes up most of the prompt. At most four go together. When there is not enough money for the long answer, the batch is split. The second opinion on a critical finding stays a call of its own, and does not get to see the arguments that the first judge saw.
+
+**The judge asks, our code answers.** It can name a definition, callers, lines, old code or an exact text, and the program reads them from the commits of the review. It is a list of names in a reply and not a tool: nothing runs, excluded files stay excluded, and rounds, requests and tokens are limited. What is not there is reported back, so that the judge does not ask again.
+
+**The same place is not the same defect.** Two findings on one line are only merged by code when their words are alike too. When that is unclear, the judge sees both and decides. Old comments are first moved to where their line is now, so an old line number cannot hide a new defect.
+
+**Rejected findings are remembered, people's opinions are not learned.** What the judge turned down is stored for as long as the unit and what it uses stay the same. When people turn down similar findings in several pull requests, the summary suggests a rule, and a person has to add it. A filter that adapts by itself could hide real defects without anyone noticing.
 
 **Generated files.** A file is skipped when its header says that it is generated, but only when the target branch's version says so. Otherwise a pull request could hide code by adding the marker. Migrations are always reviewed.
 

@@ -61,6 +61,9 @@ export class FakeGitHub implements GitHubPort {
   }
   mergeBase = (base: string, head: string) => this.findMergeBase(base, head);
   reviewComments = async () => [...this.inline];
+  /** Comments on other pull requests. */
+  elsewhere: Comment[] = [];
+  recentReviewComments = async () => [...this.elsewhere, ...this.inline.map((c) => ({ ...c, pullRequest: this.pr.number }))];
   issueComments = async () => [...this.comments];
   async createReview(_sha: string, _body: string, comments: InlineComment[]) {
     const failure = this.failures.shift();
@@ -133,6 +136,7 @@ export const finding = (over: Partial<ApprovedFinding> = {}): ApprovedFinding =>
   verdict: verdict(),
   evidenceLevel: "E3",
   judgements: 1,
+  judges: ["anthropic/strong"],
   finalSeverity: "high",
   quality: 95,
   fingerprint: "0".repeat(32),
@@ -141,6 +145,7 @@ export const finding = (over: Partial<ApprovedFinding> = {}): ApprovedFinding =>
 
 export const unit = (over: Partial<ChangeUnit> = {}): ChangeUnit => ({
   id: "U-001",
+  key: "0123456789ab",
   path: "a.ts",
   oldPath: "a.ts",
   language: "typescript",

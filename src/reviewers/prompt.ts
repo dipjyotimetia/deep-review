@@ -4,14 +4,18 @@ import type { FileDiff } from "../diff/parser.ts";
 import type { EvidenceStore } from "../evidence/store.ts";
 
 /** Untrusted text sits between two markers that its author cannot know in advance. */
-export function untrusted(body: string): string {
-  const nonce = crypto.randomUUID().slice(0, 13);
-  return `<untrusted-${nonce}>\n${body}\n</untrusted-${nonce}>`;
+export function untrusted(body: string, nonce = newNonce()): string {
+  // Within one review the marker repeats, so that prompts can share a cached beginning. A model that was steered
+  // could copy it into its reply, which is why it is taken out of everything it encloses.
+  return `<untrusted-${nonce}>\n${body.replaceAll(nonce, "\u25A1")}\n</untrusted-${nonce}>`;
 }
+
+const newNonce = (): string => crypto.randomUUID().slice(0, 13);
 
 const attribute = (value: string): string => value.replace(/["<>\n\r]/g, "\u25A1");
 
 export class EvidenceRenderer {
+  private readonly nonce = newNonce();
   private readonly added = new Map<string, ReadonlySet<number>>();
   private readonly removed = new Map<string, ReadonlySet<number>>();
 
@@ -24,6 +28,9 @@ export class EvidenceRenderer {
       this.removed.set(f.oldPath, new Set(changedLines(f, "LEFT").keys()));
     }
   }
+
+  /** Marks a block as untrusted, with one marker for the whole review. */
+  untrusted = (body: string): string => untrusted(body, this.nonce);
 
   render(items: Evidence[]): string {
     return items.map((e) => this.item(e)).join("\n\n");

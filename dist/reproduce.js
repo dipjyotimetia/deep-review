@@ -1519,9 +1519,15 @@ class GitRepo {
     const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
     if (safe.length === 0)
       return [];
-    const args = ["grep", "-n", "-z", "-I", "-w", "-F", "--full-name", `--max-count=${maxPerFile}`];
-    for (const w of safe)
-      args.push("-e", w);
+    return this.search(sha, ["-w", ...safe.flatMap((w) => ["-e", w])], maxPerFile);
+  }
+  async grepText(sha, text, maxPerFile = 5) {
+    if (!/^[^\0\r\n]{3,100}$/.test(text))
+      return [];
+    return this.search(sha, ["-e", text], maxPerFile);
+  }
+  async search(sha, what, maxPerFile) {
+    const args = ["grep", "-n", "-z", "-I", "-F", "--full-name", `--max-count=${maxPerFile}`, ...what];
     const out = await this.run([...args, sha, "--"], [0, 1]);
     const hits = [];
     const record = new RegExp(`(?:^|\\n)${sha}:([^\\0]+)\\0(\\d+)\\0`, "g");
@@ -5677,6 +5683,7 @@ class GitHubError extends Error {
 // src/github/client.ts
 var READ_ATTEMPTS = 3;
 var TIMEOUT_MS = 20000;
+var MAX_RECENT_PAGES = 3;
 var INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 class GitHubClient {
@@ -5715,6 +5722,9 @@ class GitHubClient {
   reviewComments() {
     return this.all((page, request) => this.octokit.rest.pulls.listReviewComments({ ...this.target, pull_number: this.number, per_page: 100, page, request }));
   }
+  recentReviewComments() {
+    return this.all((page, request) => this.octokit.rest.pulls.listReviewCommentsForRepo({ ...this.target, sort: "updated", direction: "desc", per_page: 100, page, request }), MAX_RECENT_PAGES);
+  }
   issueComments() {
     return this.all((page, request) => this.octokit.rest.issues.listComments({ ...this.target, issue_number: this.number, per_page: 100, page, request }));
   }
@@ -5748,21 +5758,23 @@ class GitHubClient {
   async resolveThread(id) {
     await this.write((request) => this.octokit.graphql("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }", { id, request }));
   }
-  async all(fetchPage) {
+  async all(fetchPage, maxPages = Infinity) {
     const out = [];
     for (let page = 1;; page++) {
       const { data } = await this.read((request) => fetchPage(page, request));
       for (const c of data) {
+        const pullRequest = Number(/\/pulls\/(\d+)$/.exec(c.pull_request_url ?? "")?.[1]);
         out.push({
           id: c.id,
           author: c.user?.login ?? "",
           body: c.body ?? "",
           reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 },
           ...c.in_reply_to_id === undefined ? {} : { replyTo: c.in_reply_to_id },
+          ...pullRequest > 0 ? { pullRequest } : {},
           trusted: c.user?.type === "User" && INSIDERS.has(c.author_association ?? "")
         });
       }
-      if (data.length < 100)
+      if (data.length < 100 || page >= maxPages)
         return out;
     }
   }
@@ -12114,17 +12126,21 @@ var GeneratedFindingSchema = object({
   remediation: string2().describe("The smallest fix, in one or two sentences")
 });
 var GenerationSchema = object({ findings: array(GeneratedFindingSchema) });
+var LookupSchema = object({
+  kind: _enum(["definition", "callers", "lines", "base", "text"]),
+  target: string2().describe('definition, callers: one name. lines: "path:start-end" in the new version. base: a name or "path:start-end" before the change. text: exact text to search for in all files, settings included')
+});
 var CounterexampleSchema = object({
   challenges: array(object({
     argument: string2().describe("A concrete reason the finding may be wrong"),
     evidence_ids: array(string2())
   })),
-  lookup_identifiers: array(string2()).describe("Symbols whose definition could disprove the finding")
+  lookups: array(LookupSchema).describe("Code that could disprove the finding")
 });
 var VerdictSchema = object({
   supporting_evidence_ids: array(string2()),
   contradicting_evidence_ids: array(string2()),
-  missing_evidence: array(string2()).describe("Identifiers whose definitions are needed to decide; empty if none"),
+  missing_evidence: array(LookupSchema).describe("Code that is needed to decide; empty if none"),
   unresolved_assumptions: array(string2()),
   decision_reason: string2().describe("One or two sentences citing evidence IDs"),
   present_in_base: _enum(["no", "unchanged", "worsened", "unknown"]).describe("Whether the defect already exists in the base revision"),
@@ -12135,6 +12151,13 @@ var VerdictSchema = object({
   verified_severity: _enum(SEVERITIES),
   verdict: _enum(["accept", "reject", "abstain"])
 });
+var about = {
+  finding_id: string2(),
+  duplicate_of: string2().describe("ID of another listed finding with the same root cause, or empty")
+};
+var JudgementsSchema = object({ judgements: array(object({ ...about, ...VerdictSchema.shape })) });
+var { verdict, ...reasons } = VerdictSchema.shape;
+var VerdictFirstSchema = object({ judgements: array(object({ ...about, verdict, ...reasons })) });
 var RevalidationSchema = object({
   supporting_evidence_ids: array(string2()),
   reason: string2().describe("One sentence that says what the evidence shows"),
@@ -12173,7 +12196,8 @@ var SummaryMark = object({
   engine: string2(),
   policy: string2().optional(),
   complete: boolean2(),
-  unposted: number2().optional()
+  done: string2().regex(/^[0-9a-f]*$/).optional(),
+  rejected: array(object({ unit: string2(), fp: string2(), text: string2() })).optional()
 });
 var encode2 = (kind, value) => `<!-- deep-review:${kind}:v1 ${Buffer.from(JSON.stringify(value)).toString("base64url")} -->`;
 function decode2(kind, schema, body) {
@@ -12242,6 +12266,14 @@ function knownFindings(comments, bot) {
     }
   }
   return out;
+}
+function mistakes(comments, bot, pullRequest = 0) {
+  return comments.flatMap((c) => {
+    const mark = c.author === bot ? decode2("finding", FindingMark, c.body) : null;
+    if (mark?.closed !== "rejected" && mark?.closed !== "withdrawn")
+      return [];
+    return [{ commentId: c.id, pullRequest: c.pullRequest ?? pullRequest, category: mark.category, text: mark.text }];
+  });
 }
 function feedbackOn(comments, bot, settled, replies) {
   const out = { reported: 0, fixed: 0, resolved: 0, wontFix: 0, rejected: 0, withdrawn: 0, up: 0, down: 0 };

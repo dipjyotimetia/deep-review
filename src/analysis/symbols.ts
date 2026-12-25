@@ -11,6 +11,7 @@ export interface SymbolDef {
   range: LineRange;
 }
 
+const ANONYMOUS: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function"]);
 const PARSE_TIMEOUT_MS = 2000;
 const MAX_NODES = 400_000;
 
@@ -89,7 +90,8 @@ function walk(root: Node, definitions: Record<string, string>): SymbolDef[] {
   while (stack.length > 0 && visited++ < MAX_NODES) {
     const { node, prefix, local } = stack.pop()!;
     let childPrefix = prefix;
-    let childLocal = local;
+    // A callback has local variables too, although nothing names it.
+    let childLocal = local || ANONYMOUS.has(node.type);
     const field = definitions[node.type];
     if (field) {
       const isVariable = node.type === "variable_declarator" || node.type.endsWith("field_definition");
@@ -109,7 +111,7 @@ function walk(root: Node, definitions: Record<string, string>): SymbolDef[] {
             range: { start: extent.startPosition.row + 1, end: extent.endPosition.row + 1 },
           });
           childPrefix = qualified;
-          childLocal = local || isFunction || /function|method|constructor/.test(node.type);
+          childLocal = childLocal || isFunction || /function|method|constructor/.test(node.type);
         }
       }
     }

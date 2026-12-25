@@ -32,6 +32,12 @@
           "default": false,
           "type": "boolean"
         },
+        "settle-seconds": {
+          "default": 30,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
         "max-inline-comments": {
           "default": 10,
           "type": "integer",
@@ -450,10 +456,10 @@
           "type": "boolean"
         },
         "max-context-expansions": {
-          "default": 1,
+          "default": 2,
           "type": "integer",
           "minimum": 0,
-          "maximum": 1
+          "maximum": 3
         },
         "counterexamples": {
           "default": "high-severity",

@@ -1,6 +1,4 @@
 import type { ApprovedFinding, ReviewSnapshot } from "../contracts.ts";
-import { sameIssue } from "../ranking/dedupe.ts";
-import { issueOf } from "../orchestrator/pipeline.ts";
 import type { EvidenceStoreView } from "../telemetry/report.ts";
 import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
 import { safeCode, safeInline } from "../security/text.ts";
@@ -36,8 +34,8 @@ export async function isCurrent(github: GitHubPort, snapshot: ReviewSnapshot, ba
   return now.baseSha === snapshot.baseSha || (await github.mergeBase(now.baseSha, now.headSha)) === snapshot.mergeBaseSha;
 }
 
-const isKnown = (f: ApprovedFinding, known: KnownFinding[]): boolean =>
-  known.some((k) => k.fingerprint === f.fingerprint || sameIssue(k, issueOf(f)));
+/** What is a duplicate was decided before, with the code at hand. This only asks whether this very comment has arrived. */
+const isKnown = (f: ApprovedFinding, known: KnownFinding[]): boolean => known.some((k) => k.fingerprint === f.fingerprint);
 
 /**
  * GitHub is the record of what was published. Before every attempt, including the one after a

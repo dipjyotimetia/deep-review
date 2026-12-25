@@ -16,11 +16,11 @@ function required(name: string, label: string): string {
   return value;
 }
 
-async function pullRequestNumber(): Promise<number> {
-  const event = (await Bun.file(required("GITHUB_EVENT_PATH", "GITHUB_EVENT_PATH")).json()) as { pull_request?: { number?: unknown } };
+async function triggeringEvent(): Promise<{ number: number; pushed: boolean }> {
+  const event = (await Bun.file(required("GITHUB_EVENT_PATH", "GITHUB_EVENT_PATH")).json()) as { action?: unknown; pull_request?: { number?: unknown } };
   const number = event.pull_request?.number;
   if (typeof number !== "number") throw new Error("This action only runs on pull_request_target and pull_request events");
-  return number;
+  return { number, pushed: event.action === "synchronize" };
 }
 
 async function main(): Promise<void> {
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
   const maxCost = env("DEEP_REVIEW_MAX_COST_USD");
   if (maxCost && !(Number(maxCost) > 0)) throw new Error(`max-cost-usd must be a positive number, not "${maxCost}"`);
   const repository = required("GITHUB_REPOSITORY", "GITHUB_REPOSITORY");
-  const number = await pullRequestNumber();
+  const { number, pushed } = await triggeringEvent();
   const cancel = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
 
@@ -58,6 +58,7 @@ async function main(): Promise<void> {
       ...(maxCost ? { maxCostUsd: Number(maxCost) } : {}),
     },
     bot: env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]",
+    pushed,
     dryRun: env("DEEP_REVIEW_DRY_RUN") === "true",
     force: env("DEEP_REVIEW_FORCE") === "true",
     linters: await readSarif(env("DEEP_REVIEW_SARIF_FILES").split("\n").map((p) => p.trim()).filter(Boolean).map((p) => resolve(env("GITHUB_WORKSPACE") || ".", p))),

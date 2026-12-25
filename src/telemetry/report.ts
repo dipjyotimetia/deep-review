@@ -1,6 +1,7 @@
 import type { BudgetController } from "../budget/controller.ts";
 import type { FindingRecord, ReviewSnapshot, ReviewStatus, Severity } from "../contracts.ts";
-import type { Coverage, PipelineResult } from "../orchestrator/pipeline.ts";
+import type { Coverage } from "../orchestrator/coverage.ts";
+import type { PipelineResult } from "../orchestrator/pipeline.ts";
 import type { Feedback } from "../github/metadata.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { Telemetry } from "./telemetry.ts";

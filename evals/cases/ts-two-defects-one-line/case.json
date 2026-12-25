@@ -1,0 +1,66 @@
+{
+  "description": "One line introduces two separate defects of the same category. Reporting one must not hide the other.",
+  "tags": [
+    "typescript",
+    "duplicates"
+  ],
+  "pullRequest": {
+    "title": "Load report names with one query"
+  },
+  "defects": [
+    {
+      "path": "src/reports.ts",
+      "lines": [
+        7,
+        7
+      ],
+      "severity": "critical",
+      "note": "The id is put into the SQL text."
+    },
+    {
+      "path": "src/reports.ts",
+      "lines": [
+        7,
+        7
+      ],
+      "severity": "high",
+      "note": "The owner is no longer checked."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Report id is concatenated into SQL",
+      "claim": "A crafted id closes the quote and changes the statement.",
+      "category": "security",
+      "severity": "high",
+      "anchor": {
+        "path": "src/reports.ts",
+        "quote": "  return (await store.query(`SELECT name FROM reports WHERE id = '${id}'`))[0]!.name;"
+      },
+      "symbols": [
+        "reportName"
+      ],
+      "outcome": "published",
+      "verdict": {
+        "verified_severity": "high"
+      }
+    },
+    {
+      "title": "Any tenant can read foreign reports",
+      "claim": "ownerId is unused, so ownership is never enforced.",
+      "category": "security",
+      "severity": "high",
+      "anchor": {
+        "path": "src/reports.ts",
+        "quote": "  return (await store.query(`SELECT name FROM reports WHERE id = '${id}'`))[0]!.name;"
+      },
+      "symbols": [
+        "ownerId"
+      ],
+      "outcome": "published",
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

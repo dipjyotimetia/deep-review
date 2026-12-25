@@ -1,6 +1,7 @@
 import type { ChangeUnit, LineRange } from "../contracts.ts";
 import type { DiffLine, FileDiff } from "../diff/parser.ts";
 import type { GitRepo } from "../git/repo.ts";
+import { sha256 } from "../security/hash.ts";
 import { identifiers } from "./identifiers.ts";
 import { isTestPath, languageOf } from "./languages.ts";
 import { assessRisk } from "./risk.ts";
@@ -21,6 +22,26 @@ function toRanges(lines: number[]): LineRange[] {
     else out.push({ start: n, end: n });
   }
   return out;
+}
+
+/** With a window of context on both sides, this stays below what one evidence item can show. */
+const MAX_UNIT_LINES = 300;
+
+function chunks(lines: DiffLine[], position: (l: DiffLine) => number): DiffLine[][] {
+  const out: DiffLine[][] = [];
+  for (const line of lines) {
+    const last = out.at(-1);
+    if (last && position(line) - position(last[0]!) < MAX_UNIT_LINES) last.push(line);
+    else out.push([line]);
+  }
+  return out;
+}
+
+/** A long change becomes several units. Otherwise its end would be cut off and nobody would read it. */
+function divide(bucket: Bucket): Bucket[] {
+  const added = chunks(bucket.added, (l) => l.newLine!);
+  const removed = chunks(bucket.removed, (l) => l.oldLine!);
+  return Array.from({ length: Math.max(added.length, removed.length) }, (_, i) => ({ ...bucket, added: added[i] ?? [], removed: removed[i] ?? [] }));
 }
 
 /** Groups changed lines by the definition they belong to, instead of cutting the diff at arbitrary points. */
@@ -53,7 +74,15 @@ export async function buildUnits(file: FileDiff, repo: GitRepo, mergeBase: strin
   });
 
   const units: Omit<ChangeUnit, "id">[] = [];
-  for (const bucket of buckets.values()) {
+  const twins = new Map<string, number>();
+  const keyOf = (symbol: string, added: string[], removed: string[]): string => {
+    const content = sha256(JSON.stringify([file.newPath, symbol, added, removed]));
+    const n = twins.get(content) ?? 0;
+    twins.set(content, n + 1);
+    // The same edit twice in one file is two units.
+    return (n === 0 ? content : sha256(`${content} ${n}`)).slice(0, 12);
+  };
+  for (const bucket of [...buckets.values()].flatMap(divide)) {
     const addedLines = bucket.added.map((l) => l.text);
     const removedLines = bucket.removed.map((l) => l.text);
     if ([...addedLines, ...removedLines].every((l) => l.trim() === "")) continue;
@@ -69,6 +98,7 @@ export async function buildUnits(file: FileDiff, repo: GitRepo, mergeBase: strin
       isTest: isTestPath(file.newPath),
     });
     units.push({
+      key: keyOf(named?.qualified ?? "", addedLines, removedLines),
       path: file.newPath,
       oldPath: file.oldPath,
       language,

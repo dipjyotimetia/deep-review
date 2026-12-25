@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ScriptedProvider, type ScriptedFinding } from "../src/evals/scripted.ts";
 import { parseConfig } from "../src/config/load.ts";
@@ -9,8 +10,9 @@ import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/revie
 import { Telemetry } from "../src/telemetry/telemetry.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { responses } from "../src/github/replies.ts";
-import { previousSummary, summaryMark, type KnownFinding } from "../src/github/metadata.ts";
-import { FakeGitHub, TestRepo, type Files } from "./helpers.ts";
+import { renderSummary } from "../src/github/render.ts";
+import { findingMark, markDone, previousSummary, summaryMark, type KnownFinding } from "../src/github/metadata.ts";
+import { BOT, FakeGitHub, finding, TestRepo, type Files } from "./helpers.ts";
 
 const BASE = `export function total(price: number, discount: number): number {
   return price - discount;
@@ -38,7 +40,8 @@ afterEach(async () => {
 });
 
 async function setup(head: Files = { "src/total.ts": HEAD }, base: Files = {}, findings = [BUG]) {
-  const repo = await TestRepo.create({ "src/total.ts": BASE, ...base });
+  // The compiler takes a second for each review, and the rules that need it have their own tests.
+  const repo = await TestRepo.create({ "src/total.ts": BASE, ".github/ai-review.yml": "verification: {type-analysis: false}\n", ...base });
   cleanup.push(repo.dispose);
   const baseSha = await repo.git("rev-parse", "HEAD");
   await repo.git("checkout", "-q", "-b", "feature");
@@ -331,7 +334,9 @@ describe("findings that do not fit", () => {
     expect(github.comments[0]!.body).toContain(listed);
     github.pr.headSha = await repo.commit({ "src/other.ts": "export const other = 1;\n" });
     const { report } = await run();
-    expect(report.findings).toMatchObject({ published: 1, alreadyReported: 1 });
+    expect(report.findings).toMatchObject({ published: 1, alreadyReported: 0 });
+    // Only the code of the listed finding is reviewed again.
+    expect(report.coverage).toMatchObject({ unitsUnchangedSinceLastReview: 1 });
     expect(github.inline.map((c) => c.line).toSorted()).toEqual([2, 6]);
   });
 });
@@ -492,6 +497,194 @@ describe("judges", () => {
   });
 });
 
+describe("carrying on", () => {
+  const ROUTE = { "src/route.ts": `import { total } from "./total";\n\nexport const route = (app: any) => app.get("/total", (req: any) => total(req.query.price, 0));\n` };
+  const failing = (inner: ScriptedProvider, when: (task: string) => boolean): (() => ModelProvider) => () => ({
+    name: "failing",
+    countTokens: (r) => inner.countTokens(r),
+    generate: (r, s) => (when(r.task) ? Promise.reject(new ProviderError("Provider error 500", "unbilled", false)) : inner.generate(r, s)),
+  });
+  const again = async (s: Awaited<ReturnType<typeof setup>>, files: Files) => {
+    s.provider.requests.length = 0;
+    s.github.pr.headSha = await s.repo.commit(files);
+    return s.run();
+  };
+
+  test("an incomplete review is finished instead of repeated", async () => {
+    const { github, provider, run } = await setup({ "src/total.ts": HEAD, ...ROUTE });
+    expect((await run({ createProvider: failing(provider, (t) => t === "direct-review") })).report).toMatchObject({ status: "partial" });
+    provider.requests.length = 0;
+    const { report } = await run();
+    expect(report).toMatchObject({ status: "complete", coverage: { unitsUnchangedSinceLastReview: 2, unitsReviewed: 1 } });
+    expect(provider.requests.some((r) => r.task === "direct-review")).toBe(true);
+    expect(provider.requests.every((r) => !r.user.includes("- src/total.ts total:"))).toBe(true);
+    // The rest stays finished in the reviews after that, too.
+    expect(previousSummary(github.comments, BOT)!.state.done).toBeUndefined();
+  });
+  test("what was finished is reviewed again once it changes", async () => {
+    const s = await setup({ "src/total.ts": HEAD, ...ROUTE });
+    await s.run({ createProvider: failing(s.provider, (t) => t === "direct-review") });
+    const { report } = await again(s, { "src/total.ts": HEAD.replace("return price;", "return price + 0;") });
+    expect(report.coverage).toMatchObject({ unitsUnchangedSinceLastReview: 0 });
+  });
+  test("a finding that nobody could judge keeps its code open", async () => {
+    const { provider, run } = await setup();
+    await run({ createProvider: failing(provider, (t) => t === "judge") });
+    expect((await run()).report).toMatchObject({ status: "complete", findings: { published: 1 } });
+  });
+
+  const REJECTED = { ...BUG, verdict: { verdict: "reject" as const, decision_reason: "It is subtracted elsewhere." } };
+  const rebased = async (s: Awaited<ReturnType<typeof setup>>, files: Files) => {
+    await s.run();
+    await s.repo.git("checkout", "-q", "main");
+    s.github.pr.baseSha = await s.repo.commit(files);
+    await s.repo.git("checkout", "-q", "feature");
+    await s.repo.git("rebase", "-q", "main");
+    s.github.pr.headSha = await s.repo.git("rev-parse", "HEAD");
+    s.provider.requests.length = 0;
+    return s.run();
+  };
+  test("what the judge turned down is not judged again while the code stays the same", async () => {
+    const s = await setup({ "src/total.ts": HEAD }, {}, [REJECTED]);
+    const { report } = await rebased(s, { "other.txt": "x\n" });
+    expect(s.provider.requests.map((r) => r.task)).toEqual(["generate"]);
+    expect(report.records).toMatchObject([{ outcome: "rejected", gate: "rejected-before" }]);
+    expect(previousSummary(s.github.comments, BOT)!.state.rejected).toHaveLength(1);
+  });
+  test("but it is when something that the code uses has changed", async () => {
+    const uses = "export function total(price: number, discount: number): number {\n  return rounded(price);\n}\n";
+    const bug = { ...REJECTED, anchor: { path: "src/total.ts", quote: "  return rounded(price);" } };
+    const s = await setup({ "src/total.ts": uses }, { "src/round.ts": "export function rounded(n: number) {\n  return Math.round(n);\n}\n" }, [bug]);
+    await rebased(s, { "src/round.ts": "export function rounded(n: number) {\n  return Math.floor(n);\n}\n" });
+    expect(s.provider.requests.map((r) => r.task)).toContain("judge");
+  });
+  test("a summary that would be too long for GitHub gives up its memory first", async () => {
+    const { report } = await (await setup()).run();
+    const state = { run: "r", head: "a".repeat(40), mergeBase: "b", config: "c", engine: "e", complete: false, done: "0".repeat(60_000), rejected: [] };
+    const body = renderSummary(report, state);
+    expect(body.length).toBeLessThan(60_000);
+    expect(previousSummary([{ id: 1, author: BOT, body }], BOT)!.state.done).toBe("");
+  });
+});
+
+describe("two defects in one place", () => {
+  const LINE = "return price / rate(discount);";
+  const WITH_RATE = { "src/total.ts": BASE.replace("return price - discount;", LINE) };
+  const first: ScriptedFinding = { ...BUG, title: "Zero rate gives infinity", claim: "Dividing by zero yields Infinity.", anchor: { path: "src/total.ts", quote: LINE } };
+  const second: ScriptedFinding = { ...BUG, title: "Undeclared helper crashes", claim: "ReferenceError because nothing declares it.", anchor: { path: "src/total.ts", quote: LINE } };
+
+  test("a second defect on a line that has a comment gets its own, once", async () => {
+    const { github, run } = await setup(WITH_RATE, {}, [first]);
+    await run();
+    const both = () => new ScriptedProvider([first, second]);
+    const { report } = await run({ force: true, createProvider: both });
+    expect(report.findings).toMatchObject({ published: 1, alreadyReported: 1 });
+    expect(github.inline.map((c) => c.line)).toEqual([2, 2]);
+    await run({ force: true, createProvider: both });
+    expect(github.inline).toHaveLength(2);
+  });
+  test("the judge recognises the same defect in other words", async () => {
+    const { github, run } = await setup(WITH_RATE, {}, [first]);
+    await run();
+    const reworded = new ScriptedProvider([{ ...second, duplicateOf: "known" }]);
+    const { report } = await run({ force: true, createProvider: () => reworded });
+    expect(reworded.requests.find((r) => r.task === "judge")!.user).toContain("Zero rate gives infinity");
+    expect(report.records).toMatchObject([{ outcome: "duplicate", gate: "already-reported" }]);
+    expect(github.inline).toHaveLength(1);
+  });
+  test("findings about the same code are judged together, and one that was left out is asked about again", async () => {
+    const { provider, run } = await setup(WITH_RATE, {}, [first, second]);
+    let judged = 0;
+    const forgetful: ModelProvider = {
+      name: "forgetful",
+      countTokens: (r) => provider.countTokens(r),
+      generate: async (r, s) => {
+        const reply = await provider.generate(r, s);
+        if (r.task !== "judge" || judged++ > 0) return reply;
+        return { ...reply, text: JSON.stringify({ judgements: JSON.parse(reply.text).judgements.slice(0, 1) }) };
+      },
+    };
+    const { report } = await run({ createProvider: () => forgetful });
+    const asked = provider.requests.filter((r) => r.task === "judge").map((r) => r.user.match(/^Proposed finding/gm)!.length);
+    expect(asked).toEqual([2, 1]);
+    expect(report).toMatchObject({ status: "complete", findings: { published: 2 } });
+  });
+  test("a comment's old line number does not hide a new defect that is there now", async () => {
+    const s = await setup();
+    await s.run();
+    const top = "export function fee(price: number): number {\n  return price * bonus();\n}\n\n";
+    const other: ScriptedFinding = { ...second, anchor: { path: "src/total.ts", quote: "  return price * bonus();" }, title: "Total ignores bonus rules", claim: "bonus is not declared, and the total fee fails." };
+    s.github.pr.headSha = await s.repo.commit({ "src/total.ts": top + HEAD });
+    await s.run({ createProvider: () => new ScriptedProvider([BUG, other]) });
+    expect(s.github.inline.map((c) => c.line)).toEqual([2, 2]);
+    expect(s.github.inline[1]!.body).toContain("Total ignores bonus rules");
+  });
+});
+
+describe("files that nobody reads", () => {
+  test("submodules and links are named in the summary", async () => {
+    const s = await setup();
+    await s.repo.git("update-index", "--add", "--cacheinfo", `160000,${"a".repeat(40)},libs/crypto`);
+    await symlink("/etc/passwd", join(s.repo.path, "link"));
+    await s.repo.git("add", "link");
+    await s.repo.git("commit", "-q", "-m", "more");
+    s.github.pr.headSha = await s.repo.git("rev-parse", "HEAD");
+    await s.run();
+    expect(s.github.comments[0]!.body).toContain("- `libs/crypto`: submodule points at another commit");
+    expect(s.github.comments[0]!.body).toContain("- `link`: symbolic link");
+  });
+});
+
+describe("learning from replies", () => {
+  const mistake = (id: number, pullRequest: number, text: string) => ({ id, author: BOT, pullRequest, body: markDone(findingMark(finding({ title: text, claim: text }), "a".repeat(40)), "Not a defect", { closed: "rejected" })! });
+  test("a mistake that keeps coming back leads to a suggestion, and nothing is hidden", async () => {
+    const s = await setup();
+    await s.run();
+    s.github.reply(1, "False positive");
+    s.github.elsewhere = [mistake(101, 3, "Total ignores the discount of the price"), mistake(102, 4, "total returns the price without the discount")];
+    s.github.pr.headSha = await s.repo.commit({ "src/other.ts": "export const other = 1;\n" });
+    await s.run();
+    expect(s.github.comments[0]!.body).toContain("People turned down 3 similar findings in 3 pull requests");
+    expect(s.github.comments[0]!.body).toContain("`.github/review-rules.md`");
+  });
+  test("one pull request or other kinds of findings are not a pattern", async () => {
+    const s = await setup();
+    await s.run();
+    s.github.reply(1, "False positive");
+    s.github.elsewhere = [mistake(101, 3, "Lock released twice"), mistake(102, 4, "Header missing in the response")];
+    s.github.pr.headSha = await s.repo.commit({ "src/other.ts": "export const other = 1;\n" });
+    await s.run();
+    expect(s.github.comments[0]!.body).not.toContain("People turned down");
+  });
+});
+
+describe("prompts", () => {
+  test("two passes over one package start with the same text", async () => {
+    const busy = HEAD.replace("return price;", "return lock.retry(() => db.beginTx(price, router.get('/x', Promise.all([price]))));");
+    const { provider, run } = await setup({ "src/total.ts": busy }, {}, []);
+    await run();
+    const [a, b] = provider.requests.filter((r) => r.task === "generate");
+    expect(a!.sharedPrefix).toBeGreaterThan(200);
+    expect(b!.sharedPrefix).toBe(a!.sharedPrefix);
+    expect(b!.user.slice(0, b!.sharedPrefix)).toBe(a!.user.slice(0, a!.sharedPrefix));
+    expect(b!.user).not.toBe(a!.user);
+  });
+});
+
+describe("pushes in quick succession", () => {
+  const CONFIG = { ".github/ai-review.yml": "review: {settle-seconds: 1}\n" };
+  test("only the last one is reviewed", async () => {
+    const { github, provider, run } = await setup({ "src/total.ts": HEAD }, CONFIG);
+    github.beforeSecondRead = () => (github.pr.headSha = "f".repeat(40));
+    expect((await run({ pushed: true })).report).toMatchObject({ status: "skipped", statusReasons: ["a newer push replaced this commit"] });
+    expect(provider.requests).toHaveLength(0);
+  });
+  test("a pull request that was just opened does not wait", async () => {
+    const { run } = await setup({ "src/total.ts": HEAD }, { ".github/ai-review.yml": "review: {settle-seconds: 600}\n" });
+    expect((await run()).report.status).toBe("complete");
+  });
+});
+
 describe("measuring", () => {
   test("counts what people did with the comments", async () => {
     const { github, run } = await setup();
@@ -526,7 +719,7 @@ describe("evaluation cases", async () => {
   const cases = await loadCases(join(import.meta.dir, "../evals/cases"));
   test.concurrent.each(cases.map((c) => [c.id, c] as const))("%s", async (_, c) => {
     const r = await runCase(c, "full", new ScriptedProvider(c.scripted), parseConfig(null), new AbortController().signal);
-    expect(r).toMatchObject({ falsePositives: 0, missed: [], invalidReferences: 0, wrongAnswers: 0, overruns: 0, status: "complete" });
+    expect(r).toMatchObject({ falsePositives: 0, missed: [], invalidReferences: 0, wrongAnswers: 0, withoutEvidence: 0, undisclosed: [], wrongOutcomes: [], overruns: 0, status: "complete" });
     expect(r.published).toHaveLength(c.defects.length);
     // They run at the same time and each starts a type checker, so a small machine needs a while.
   }, 30_000);

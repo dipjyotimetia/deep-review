@@ -1,25 +1,32 @@
 import adversaryPrompt from "../../prompts/adversary.md" with { type: "text" };
 import judgePrompt from "../../prompts/judge.md" with { type: "text" };
-import type { BudgetController } from "../budget/controller.ts";
+import { BudgetExhausted, type BudgetController } from "../budget/controller.ts";
 import type { Config } from "../config/schema.ts";
 import {
   CounterexampleSchema,
+  JudgementsSchema,
   SEVERITY_RANK,
-  VerdictSchema,
+  VerdictFirstSchema,
   type Counterexamples,
   type Evidence,
   type EvidenceLevel,
   type JudgedFinding,
+  type Lookup,
   type Verdict,
   type VerifiedCandidate,
 } from "../contracts.ts";
-import { estimateTokens, type EvidenceStore } from "../evidence/store.ts";
+import { evidenceTokens, type EvidenceStore } from "../evidence/store.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { roleSettings } from "../models/provider.ts";
 import type { EvidenceBundle, Retriever } from "../retrieval/retriever.ts";
-import { untrusted, type EvidenceRenderer } from "../reviewers/prompt.ts";
+import type { EvidenceRenderer } from "../reviewers/prompt.ts";
 
-const MAX_PACKAGE_TOKENS = 12_000;
+export const MAX_PACKAGE_TOKENS = 12_000;
+/** With more, a judge starts to compare findings with each other instead of with the code. */
+export const MAX_JUDGED_TOGETHER = 4;
+/** What each further finding adds to the output limit. */
+const EXTRA_OUTPUT_TOKENS = 800;
+const MAX_OUTPUT_TOKENS = 32_000;
 
 export interface JudgeContext {
   gateway: ModelGateway;
@@ -31,94 +38,152 @@ export interface JudgeContext {
   /** Project conventions from the target branch. They can show that something is intended. */
   rulesText: string;
   cacheSystem: boolean;
+  /** Only for an experiment. Reviews let the judge give its reasons first. */
+  verdictFirst?: boolean;
+}
+
+/** Something that was settled before, at the same line. Only a judge can tell whether it is the same defect. */
+export interface Related {
+  id: string;
+  text: string;
+}
+
+export interface JudgeCase {
+  candidate: VerifiedCandidate;
+  bundle: EvidenceBundle;
+  related: Related[];
 }
 
 export type Adjudication =
   | { outcome: "accepted"; finding: JudgedFinding }
-  | { outcome: "rejected" | "abstained"; gate: string; reason: string; finding: JudgedFinding | null };
+  | { outcome: "rejected" | "abstained" | "duplicate"; gate: string; reason: string; finding: JudgedFinding | null }
+  /** No judgement was possible. That says nothing about the finding. */
+  | { outcome: "interrupted"; error: unknown };
+
+type Judged = Verdict & { duplicateOf: string };
 
 /**
- * Tries to disprove one finding. The number of model calls is bounded: at most one challenge,
- * one judgement, one repeat with more context, and one second opinion.
+ * Tries to disprove findings about the same code. The number of model calls is bounded: one challenge for each
+ * serious finding, one judgement for all, one more for each round of lookups, one repeat for findings that the
+ * judge left out, and one second opinion for each critical finding.
  */
-export async function adjudicate(candidate: VerifiedCandidate, bundle: EvidenceBundle, ctx: JudgeContext): Promise<Adjudication> {
+export async function adjudicate(cases: JudgeCase[], ctx: JudgeContext): Promise<Adjudication[]> {
   const { config } = ctx;
-  let evidence = await judgePackage(candidate, bundle, ctx);
+  const results = new Map<JudgeCase, Adjudication>();
+  let evidence = judgePackage(cases, ctx);
+  evidence = await withNames(evidence, cases, ctx);
 
-  let challenges: Counterexamples | null = null;
   const mode = config.verification.counterexamples;
-  if (mode === "all" || (mode === "high-severity" && SEVERITY_RANK[candidate.severity] >= SEVERITY_RANK.high)) {
-    // A missing challenge makes the review weaker, not wrong, so a failure here does not stop the judge.
-    challenges = await challenge(candidate, evidence, ctx).catch(() => null);
-    if (challenges) evidence = await extend(evidence, challenges.lookup_identifiers, ctx);
+  const challenges = new Map<JudgeCase, Counterexamples>();
+  await Promise.all(
+    cases.map(async (c) => {
+      if (mode === "off" || (mode === "high-severity" && SEVERITY_RANK[c.candidate.severity] < SEVERITY_RANK.high)) return;
+      // A missing challenge makes the review weaker, not wrong, so a failure here does not stop the judge.
+      const answer = await challenge(c.candidate, evidence, ctx).catch(() => null);
+      if (answer) challenges.set(c, answer);
+    }),
+  );
+  const asked = [...challenges.values()].flatMap((x) => x.lookups);
+  if (asked.length > 0) evidence = [...evidence, ...(await look(asked, evidence, ctx)).found];
+
+  const verdicts = new Map<JudgeCase, Judged>();
+  /** Everything that was looked for in vain, so that the judge stops asking for it. */
+  const absent = new Map<string, Lookup>();
+  let open = cases;
+  for (let round = 0; ; round++) {
+    const last = round >= config.verification["max-context-expansions"];
+    const answer = await judgeAll(open, evidence, challenges, [...absent.values()], last, ctx);
+    for (const [c, v] of answer.verdicts) verdicts.set(c, v);
+    for (const [c, error] of answer.failures) results.set(c, { outcome: "interrupted", error });
+    open = open.filter((c) => !results.has(c) && verdicts.get(c)?.verdict !== "reject" && (verdicts.get(c)?.missing_evidence.length ?? 0) > 0);
+    if (last || open.length === 0) break;
+    const { found, missing } = await look(open.flatMap((c) => verdicts.get(c)!.missing_evidence), evidence, ctx);
+    const news = missing.filter((m) => !absent.has(`${m.kind} ${m.target}`));
+    if (found.length + news.length === 0) break;
+    for (const m of news) absent.set(`${m.kind} ${m.target}`, m);
+    evidence = [...evidence, ...found];
   }
 
-  let verdict = await judge(candidate, evidence, challenges, "judge", ctx);
-
-  if (verdict.verdict !== "reject" && verdict.missing_evidence.length > 0 && config.verification["max-context-expansions"] > 0) {
-    const larger = await extend(evidence, verdict.missing_evidence, ctx);
-    if (larger.length > evidence.length) {
-      evidence = larger;
-      verdict = await judge(candidate, evidence, challenges, "judge", ctx);
+  // One after another, because a finding is only a duplicate of one that was accepted.
+  for (const c of cases) {
+    if (results.has(c)) continue;
+    const verdict = verdicts.get(c);
+    if (!verdict) {
+      results.set(c, { outcome: "abstained", gate: "judge", reason: "the judge gave no verdict on this finding", finding: null });
+      continue;
+    }
+    const twin = c.related.find((r) => r.id === verdict.duplicateOf);
+    const other = cases.find((o) => o !== c && results.get(o)?.outcome === "accepted" && (o.candidate.id === verdict.duplicateOf || verdicts.get(o)?.duplicateOf === c.candidate.id));
+    if (twin || other) {
+      const reason = twin ? "already reported, in other words" : "describes the same root cause as another finding";
+      results.set(c, { outcome: "duplicate", gate: twin ? "already-reported" : "judge", reason, finding: null });
+      continue;
+    }
+    try {
+      results.set(c, await decide(c, verdict, evidence, ctx));
+    } catch (error) {
+      results.set(c, { outcome: "interrupted", error });
     }
   }
-
-  let judgements = 1;
-  const finish = (v: Verdict): JudgedFinding => ({
-    ...candidate,
-    verdict: v,
-    judgements,
-    evidenceLevel: evidenceLevel(v),
-  });
-
-  if (verdict.verdict !== "accept") {
-    return {
-      outcome: verdict.verdict === "reject" ? "rejected" : "abstained",
-      gate: "judge",
-      reason: verdict.decision_reason,
-      finding: finish(verdict),
-    };
-  }
-
-  const threshold = { off: 99, critical: SEVERITY_RANK.critical, "high-and-critical": SEVERITY_RANK.high }[config.verification["second-judge"]];
-  if (SEVERITY_RANK[verdict.verified_severity] >= threshold) {
-    if (!ctx.budget.tryEscalate()) {
-      return { outcome: "abstained", gate: "second-judge", reason: "a second opinion is required and the escalation limit was reached", finding: finish(verdict) };
-    }
-    const second = await judge(candidate, evidence, challenges, "second-judge", ctx);
-    judgements = 2;
-    if (second.verdict !== "accept") {
-      return { outcome: "abstained", gate: "second-judge", reason: `the judges disagree: ${second.decision_reason}`, finding: finish(second) };
-    }
-    verdict = mostCautious(verdict, second);
-  }
-  return { outcome: "accepted", finding: finish(verdict) };
+  return cases.map((c) => results.get(c)!);
 }
 
-/** What the finding cites, the change in both revisions, and definitions of the names it uses. */
-async function judgePackage(c: VerifiedCandidate, bundle: EvidenceBundle, ctx: JudgeContext): Promise<Evidence[]> {
-  const cited = c.evidenceIds.map((id) => ctx.store.get(id)).filter((e) => e !== undefined);
-  const own = [...cited, ...bundle.change.filter((e) => !cited.includes(e))];
+/** Turns a verdict into an outcome, with a second opinion when the finding is serious enough to need one. */
+async function decide(c: JudgeCase, first: Judged, evidence: Evidence[], ctx: JudgeContext): Promise<Adjudication> {
+  const { config } = ctx;
+  const name = (role: { provider: string; model: string }) => `${role.provider}/${role.model}`;
+  const judges = [name(config.models.judge)];
+  const finish = ({ duplicateOf: _, ...v }: Judged): JudgedFinding => ({ ...c.candidate, verdict: v, judgements: judges.length, judges, evidenceLevel: evidenceLevel(v) });
+
+  if (first.verdict !== "accept") {
+    return { outcome: first.verdict === "reject" ? "rejected" : "abstained", gate: "judge", reason: first.decision_reason, finding: finish(first) };
+  }
+  const threshold = { off: 99, critical: SEVERITY_RANK.critical, "high-and-critical": SEVERITY_RANK.high }[config.verification["second-judge"]];
+  if (SEVERITY_RANK[first.verified_severity] < threshold) return { outcome: "accepted", finding: finish(first) };
+  if (!ctx.budget.tryEscalate()) {
+    return { outcome: "abstained", gate: "second-judge", reason: "a second opinion is required and the escalation limit was reached", finding: finish(first) };
+  }
+  // Alone and without the challenges, so that it does not follow the path of the first judge.
+  const second = (await judge([c], evidence, new Map(), [], true, "second-judge", ctx)).get(c);
+  judges.push(name(config.models.escalation));
+  if (second?.verdict !== "accept") {
+    return { outcome: "abstained", gate: "second-judge", reason: `the judges disagree: ${second?.decision_reason ?? "no verdict"}`, finding: finish(second ?? first) };
+  }
+  return { outcome: "accepted", finding: finish({ ...mostCautious(first, second), duplicateOf: "" }) };
+}
+
+/** What the findings cite, the changes in both revisions, and as much of the context as fits. */
+function judgePackage(cases: JudgeCase[], ctx: JudgeContext): Evidence[] {
+  const cited = new Set(cases.flatMap((c) => c.candidate.evidenceIds.map((id) => ctx.store.get(id)).filter((e) => e !== undefined)));
+  const changes = cases.flatMap((c) => c.bundle.change);
+  // Every finding gets its most relevant context before any gets more.
+  const longest = Math.max(...cases.map((c) => c.bundle.context.length));
+  const context = Array.from({ length: longest }, (_, i) => cases.flatMap((c) => c.bundle.context[i] ?? [])).flat();
   const out: Evidence[] = [];
   let budget = MAX_PACKAGE_TOKENS;
-  for (const e of [...own, ...bundle.context]) {
-    const cost = estimateTokens(e.content);
+  for (const e of new Set([...cited, ...changes, ...context])) {
+    const cost = evidenceTokens(e);
     // Cited evidence always goes in. The rest fills the space that is left.
-    if (!cited.includes(e) && cost > budget) continue;
+    if (!cited.has(e) && cost > budget) continue;
     budget -= cost;
     out.push(e);
   }
-  return extend(out, [...c.symbols, ...(c.symbol ? [c.symbol.split(".").at(-1)!] : [])], ctx);
+  return out;
 }
 
-async function extend(evidence: Evidence[], names: string[], ctx: JudgeContext): Promise<Evidence[]> {
+/** A definition that is already shown as part of a larger item adds nothing. */
+const unseen = (found: Evidence[], evidence: Evidence[]): Evidence[] =>
+  found.filter((f) => !evidence.some((e) => e.revision === f.revision && e.path === f.path && e.startLine <= f.startLine && e.endLine >= f.endLine));
+
+async function withNames(evidence: Evidence[], cases: JudgeCase[], ctx: JudgeContext): Promise<Evidence[]> {
+  const names = cases.flatMap(({ candidate: c }) => [...c.symbols, ...(c.symbol ? [c.symbol.split(".").at(-1)!] : [])]);
   if (names.length === 0) return evidence;
-  const found = await ctx.retriever.lookup(names, new Set(evidence.map((e) => e.id)));
-  // A definition that is already shown as part of a larger item adds nothing.
-  const fresh = found.filter(
-    (f) => !evidence.some((e) => e.revision === f.revision && e.path === f.path && e.startLine <= f.startLine && e.endLine >= f.endLine),
-  );
-  return [...evidence, ...fresh];
+  return [...evidence, ...unseen(await ctx.retriever.lookup(names, new Set(evidence.map((e) => e.id))), evidence)];
+}
+
+async function look(lookups: Lookup[], evidence: Evidence[], ctx: JudgeContext): Promise<{ found: Evidence[]; missing: Lookup[] }> {
+  const { found, missing } = await ctx.retriever.answer(lookups, new Set(evidence.map((e) => e.id)));
+  return { found: unseen(found, evidence), missing };
 }
 
 /** The finding as the judge sees it: without its origin, its severity claim or any stated confidence. */
@@ -134,7 +199,10 @@ const describe = (c: VerifiedCandidate): string =>
     `Cited evidence: ${c.evidenceIds.join(", ")}`,
     `Stated assumptions: ${c.assumptions.length ? c.assumptions.join("; ") : "none"}`,
     `Proposed fix: ${c.remediation}`,
-  ].join("\n");
+  ]
+    // One line for each field, so that its text cannot pass for the start of another finding.
+    .map((line) => line.replace(/\s*[\r\n]\s*/g, " "))
+    .join("\n");
 
 async function challenge(c: VerifiedCandidate, evidence: Evidence[], ctx: JudgeContext): Promise<Counterexamples> {
   return ctx.gateway.call(
@@ -143,7 +211,7 @@ async function challenge(c: VerifiedCandidate, evidence: Evidence[], ctx: JudgeC
       ...roleSettings(ctx.config.models.adversary),
       system: adversaryPrompt,
       cacheSystem: false,
-      user: untrusted(`Finding:\n${ctx.store.display(describe(c))}\n\n${ctx.renderer.render(evidence)}`),
+      user: ctx.renderer.untrusted(`Finding:\n${ctx.store.display(describe(c))}\n\n${ctx.renderer.render(evidence)}`),
       schema: CounterexampleSchema,
     },
     "judgement",
@@ -153,35 +221,87 @@ async function challenge(c: VerifiedCandidate, evidence: Evidence[], ctx: JudgeC
 const judgeSystem = (rulesText: string): string =>
   rulesText ? `${judgePrompt}\n## Repository conventions\n\nThese come from the target branch.\n\n${rulesText}` : judgePrompt;
 
+type Verdicts = Map<JudgeCase, Judged>;
+
+interface Answer {
+  verdicts: Verdicts;
+  failures: Map<JudgeCase, unknown>;
+}
+
+async function judgeAll(cases: JudgeCase[], evidence: Evidence[], challenges: Map<JudgeCase, Counterexamples>, absent: Lookup[], last: boolean, ctx: JudgeContext): Promise<Answer> {
+  const again = (some: JudgeCase[]) => judgeAll(some, evidence, challenges, absent, last, ctx);
+  const both = (a: Answer, b: Answer): Answer => ({ verdicts: new Map([...a.verdicts, ...b.verdicts]), failures: new Map([...a.failures, ...b.failures]) });
+  let verdicts: Verdicts;
+  try {
+    verdicts = await judge(cases, evidence, challenges, absent, last, "judge", ctx);
+  } catch (error) {
+    if (cases.length === 1 || !(error instanceof BudgetExhausted) || error.limit !== "cost") return { verdicts: new Map(), failures: new Map(cases.map((c) => [c, error])) };
+    // A long answer needs a large reservation. What is left can still be enough for the most important findings.
+    const half = Math.ceil(cases.length / 2);
+    return both(await again(cases.slice(0, half)), await again(cases.slice(half)));
+  }
+  // A model can leave a finding out of a long answer. Those are asked about once more.
+  const forgotten = cases.filter((c) => !verdicts.has(c));
+  const done = { verdicts, failures: new Map() };
+  return forgotten.length === 0 || forgotten.length === cases.length ? done : both(done, await again(forgotten));
+}
+
 async function judge(
-  c: VerifiedCandidate,
+  cases: JudgeCase[],
   evidence: Evidence[],
-  challenges: Counterexamples | null,
+  challenges: Map<JudgeCase, Counterexamples>,
+  absent: Lookup[],
+  last: boolean,
   task: "judge" | "second-judge",
   ctx: JudgeContext,
-): Promise<Verdict> {
-  const role = task === "judge" ? ctx.config.models.judge : ctx.config.models.escalation;
-  const arguments_ = challenges?.challenges.slice(0, 6).map((x) => `- ${x.argument} (${x.evidence_ids.join(", ") || "no evidence cited"})`);
-  const verdict = await ctx.gateway.call(
+): Promise<Verdicts> {
+  const settings = roleSettings(task === "judge" ? ctx.config.models.judge : ctx.config.models.escalation);
+  const show = (text: string) => ctx.store.display(text).replace(/<(\/?)evidence/gi, "<$1 evidence");
+  const findings = cases.map((c) => {
+    const against = challenges.get(c)?.challenges.slice(0, 6).map((x) => `- ${x.argument} (${x.evidence_ids.join(", ") || "no evidence cited"})`);
+    return show(
+      [
+        `Proposed finding ${c.candidate.id}:\n${describe(c.candidate)}`,
+        against?.length ? `Challenges from another reviewer:\n${against.join("\n")}` : "",
+        c.related.length ? `Already reported for this code:\n${c.related.map((r) => `- ${r.id}: ${r.text}`).join("\n")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    );
+  });
+  const reply = await ctx.gateway.call(
     {
       task,
-      ...roleSettings(role),
+      ...settings,
+      maxOutputTokens: Math.max(settings.maxOutputTokens, Math.min(MAX_OUTPUT_TOKENS, settings.maxOutputTokens + EXTRA_OUTPUT_TOKENS * (cases.length - 1))),
       system: judgeSystem(ctx.rulesText),
       cacheSystem: ctx.cacheSystem,
-      user: untrusted(
-        [
-          `Proposed finding:\n${ctx.store.display(describe(c))}`,
-          arguments_?.length ? `Challenges from another reviewer:\n${ctx.store.display(arguments_.join("\n"))}` : "",
-          ctx.renderer.render(evidence),
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      ),
-      schema: VerdictSchema,
+      user: [
+        ctx.renderer.untrusted(
+          [
+            ...findings,
+            absent.length ? `Looked for and not in this repository:\n${show(absent.map((m) => `- ${m.kind}: ${m.target}`).join("\n"))}` : "",
+            ctx.renderer.render(evidence),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        ),
+        last ? "Nothing more can be looked up." : "",
+        task === "second-judge" ? "Assume that the finding is wrong. Accept it only if you can follow every step from the trigger to the failure in the code yourself." : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      schema: ctx.verdictFirst ? VerdictFirstSchema : JudgementsSchema,
     },
     "judgement",
   );
-  return checkVerdict(verdict, new Set(evidence.map((e) => e.id)));
+  const shown = new Set(evidence.map((e) => e.id));
+  const out: Verdicts = new Map();
+  for (const { finding_id, duplicate_of, ...verdict } of reply.judgements) {
+    const c = cases.find((x) => x.candidate.id === finding_id.trim());
+    if (c && !out.has(c)) out.set(c, { ...checkVerdict(verdict, shown), duplicateOf: duplicate_of.trim() });
+  }
+  return out;
 }
 
 const clamp = (n: number): number => Math.min(100, Math.max(0, n));
@@ -214,7 +334,7 @@ function mostCautious(a: Verdict, b: Verdict): Verdict {
     present_in_base: a.present_in_base === b.present_in_base ? a.present_in_base : "unknown",
     verified_severity: SEVERITY_RANK[a.verified_severity] <= SEVERITY_RANK[b.verified_severity] ? a.verified_severity : b.verified_severity,
     contradicting_evidence_ids: unique(a.contradicting_evidence_ids, b.contradicting_evidence_ids),
-    missing_evidence: unique(a.missing_evidence, b.missing_evidence),
+    missing_evidence: [...a.missing_evidence, ...b.missing_evidence],
     unresolved_assumptions: unique(a.unresolved_assumptions, b.unresolved_assumptions),
   };
 }
@@ -234,6 +354,7 @@ export function provenFinding(c: VerifiedCandidate): JudgedFinding {
   return {
     ...c,
     judgements: 0,
+    judges: [],
     evidenceLevel: "E4",
     verdict: {
       verdict: "accept",
