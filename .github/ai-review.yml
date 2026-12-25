@@ -2,6 +2,3 @@
 version: 1
 review:
   profile: balanced
-budget:
-  # The workflow allows 30 minutes. More money and calls need more time.
-  timeout-seconds: 1500

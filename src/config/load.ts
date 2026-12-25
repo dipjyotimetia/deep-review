@@ -6,25 +6,28 @@ import { ConfigSchema, MAX_MODEL_CALLS, PROFILES, ROLES, type Config, type Profi
 
 type Json = { [key: string]: unknown };
 
-/** Profile values sit between the schema defaults and what the repository wrote explicitly. */
+/**
+ * Profile values sit between the schema defaults and what the repository wrote explicitly.
+ * Where the budgets come from is in docs/architecture.md.
+ */
 const PROFILE_OVERRIDES: Record<Profile, Json> = {
   economy: {
     review: { "max-inline-comments": 5 },
-    budget: { "max-cost-usd": 0.05, "timeout-seconds": 170, "max-model-calls": 15, "max-escalations": 0 },
+    budget: { "max-cost-usd": 0.25, "timeout-seconds": 240, "max-model-calls": 80, "max-escalations": 0 },
     context: { "max-dependency-depth": 1, "max-tokens-per-unit": 6000 },
     verification: { counterexamples: "off", "second-judge": "off" },
   },
   balanced: {},
   deep: {
     review: { "max-inline-comments": 20 },
-    budget: { "max-cost-usd": 2, "timeout-seconds": 870, "max-model-calls": 320, "max-escalations": 6 },
+    budget: { "max-cost-usd": 10, "timeout-seconds": 1500, "max-model-calls": 500, "max-escalations": 10 },
     context: { "max-dependency-depth": 3, "max-tokens-per-unit": 20_000 },
     verification: { counterexamples: "all", "second-judge": "high-and-critical", "semantic-rerank": true },
   },
 };
 
 /** A plan is paid for already, so its reviews may use more. This is what the usage would cost at API prices. */
-const SUBSCRIPTION_COST_USD: Partial<Record<Profile, number>> = { balanced: 2, deep: 10 };
+const SUBSCRIPTION_COST_USD: Record<Profile, number> = { economy: 1, balanced: 5, deep: 25 };
 
 /**
  * From this budget on, the largest model gives the second opinion. In a smaller one the worst case of that request
@@ -89,6 +92,9 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
 
 const section = (json: Json, key: string): Json => (isObject(json[key]) ? json[key] : {});
 
+/** Anything else is a mistake that the schema reports, so it must not be replaced. */
+const canHold = (json: Json, key: string): boolean => json[key] === undefined || isObject(json[key]);
+
 const usualBudget = (profile: Profile) => ConfigSchema.parse(PROFILE_OVERRIDES[profile]).budget;
 
 /** The provider of a role before the schema fills in the rest. */
@@ -100,13 +106,13 @@ const providerOf = (merged: Json, role: (typeof ROLES)[number]): ProviderId | un
 
 /** Only when a plan covers every role. One role with an API key is enough to turn this budget into a bill. */
 function raiseForPlans(merged: Json, profile: Profile, raw: Json, overrides: ConfigOverrides): Json {
-  const cost = SUBSCRIPTION_COST_USD[profile];
   const written = overrides.maxCostUsd !== undefined || section(raw, "budget")["max-cost-usd"] !== undefined;
   const covered = ROLES.every((role) => {
     const provider = providerOf(merged, role);
     return provider !== undefined && isSubscription(provider);
   });
-  return cost === undefined || written || !covered ? merged : merge(merged, { budget: { "max-cost-usd": cost } });
+  if (written || !covered || !canHold(merged, "budget")) return merged;
+  return merge(merged, { budget: { "max-cost-usd": SUBSCRIPTION_COST_USD[profile] } });
 }
 
 /** A model that somebody chose stays. */
@@ -114,7 +120,9 @@ function pickTopModel(merged: Json, profile: Profile): Json {
   const cost = section(merged, "budget")["max-cost-usd"] ?? usualBudget(profile)["max-cost-usd"];
   const provider = providerOf(merged, "escalation");
   const top = provider && DEFAULT_MODELS[provider]?.top;
-  const written = section(section(merged, "models"), "escalation")["model"] !== undefined;
+  const models = section(merged, "models");
+  if (!canHold(merged, "models") || !canHold(models, "escalation")) return merged;
+  const written = section(models, "escalation")["model"] !== undefined;
   if (!top || written || typeof cost !== "number" || cost < TOP_MODEL_FROM_USD) return merged;
   return merge(merged, { models: { escalation: { model: top } } });
 }

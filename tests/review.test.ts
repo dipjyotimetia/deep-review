@@ -487,7 +487,7 @@ describe("honest status", () => {
         `export function part${i}(input: string[]) {\n${body}\n}\n`,
       ]),
     );
-    const { run, provider } = await setup(files);
+    const { run, provider } = await setup(files, { ".github/ai-review.yml": "budget: {max-model-calls: 30}\n" });
     const { report } = await run({ signal: AbortSignal.timeout(20_000) });
     expect(report.status).toBe("partial");
     expect(report.coverage!.unitsReviewed).toBeGreaterThan(0);
@@ -521,30 +521,43 @@ describe("judges", () => {
     expect(report.records[0]).toMatchObject({ outcome: "abstained", gate: "second-judge" });
     expect(github.inline).toHaveLength(0);
   });
-  test("a critical finding still gets its second opinion when little of the budget is left", async () => {
-    const c = (await loadCases(join(import.meta.dir, "../evals/cases"))).find(
-      (x) => x.id === "go-payment-idempotency",
-    )!;
-    const scripted = c.scripted.map((f) => ({
-      ...f,
-      severity: "critical" as const,
-      verdict: { ...f.verdict, verified_severity: "critical" as const },
-    }));
-    const inner = new ScriptedProvider(scripted);
-    // Realistic sizes. The scripted replies alone cost next to nothing.
-    const thinking: ModelProvider = {
-      name: "thinking",
-      countTokens: async (r) => (await inner.countTokens(r)) + 6000,
-      generate: async (r, s) => {
-        const reply = await inner.generate(r, s);
-        return { ...reply, usage: { ...reply.usage, input: reply.usage.input + 6000, output: 3000 } };
-      },
-    };
-    const r = await runCase({ ...c, scripted }, "full", thinking, parseConfig(null), new AbortController().signal);
-    expect(inner.requests.map((x) => x.task)).toContain("second-judge");
-    expect(r).toMatchObject({ status: "complete", missed: [], overruns: 0 });
-    expect(r.costMicros).toBeLessThanOrEqual(150_000);
-  }, 30_000);
+  test.each([
+    [0.15, "claude-sonnet-5-6"],
+    [2, "claude-opus-5-6"],
+  ])(
+    "a critical finding gets its second opinion from a budget of $%d",
+    async (maxCostUsd, model) => {
+      const c = (await loadCases(join(import.meta.dir, "../evals/cases"))).find(
+        (x) => x.id === "go-payment-idempotency",
+      )!;
+      const scripted = c.scripted.map((f) => ({
+        ...f,
+        severity: "critical" as const,
+        verdict: { ...f.verdict, verified_severity: "critical" as const },
+      }));
+      const inner = new ScriptedProvider(scripted);
+      // Realistic sizes. The scripted replies alone cost next to nothing.
+      const thinking: ModelProvider = {
+        name: "thinking",
+        countTokens: async (r) => (await inner.countTokens(r)) + 6000,
+        generate: async (r, s) => {
+          const reply = await inner.generate(r, s);
+          return { ...reply, usage: { ...reply.usage, input: reply.usage.input + 6000, output: 3000 } };
+        },
+      };
+      const r = await runCase(
+        { ...c, scripted },
+        "full",
+        thinking,
+        parseConfig(null, { maxCostUsd }),
+        new AbortController().signal,
+      );
+      expect(inner.requests.find((x) => x.task === "second-judge")?.model).toBe(model);
+      expect(r).toMatchObject({ status: "complete", missed: [], overruns: 0 });
+      expect(r.costMicros).toBeLessThanOrEqual(maxCostUsd * 1_000_000);
+    },
+    30_000,
+  );
   test("the judge is not told who proposed the finding or how severe they thought it was", async () => {
     const { provider, run } = await setup();
     await run();

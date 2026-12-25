@@ -129,16 +129,16 @@ export const ConfigSchema = z.strictObject({
     }),
   budget: z
     .strictObject({
-      "max-cost-usd": z.number().positive().max(25).default(0.15),
+      "max-cost-usd": z.number().positive().max(25).default(2),
       "max-model-calls": z
         .int()
         .min(1)
         .max(MAX_MODEL_CALLS)
-        .default(30)
+        .default(300)
         .describe("Unless it is written, it grows with max-cost-usd"),
       "max-concurrency": z.int().min(1).max(16).default(4),
-      "max-escalations": z.int().min(0).max(20).default(2),
-      "timeout-seconds": z.int().min(10).max(3600).default(420),
+      "max-escalations": z.int().min(0).max(20).default(5),
+      "timeout-seconds": z.int().min(10).max(3600).default(600),
       /** Discovery may not spend more than this share, so judging is always affordable. */
       "discovery-share": z.number().min(0.1).max(0.9).default(0.55),
     })

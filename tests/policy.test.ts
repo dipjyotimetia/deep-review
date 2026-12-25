@@ -13,33 +13,32 @@ const config = parseConfig(null);
 
 describe("configuration", () => {
   test("profile values apply underneath what the repository wrote", () => {
-    expect(config.budget["max-cost-usd"]).toBe(0.15);
-    expect(parseConfig("review: {profile: economy}").budget["max-cost-usd"]).toBe(0.05);
+    expect(config.budget["max-cost-usd"]).toBe(2);
+    expect(parseConfig("review: {profile: economy}").budget["max-cost-usd"]).toBe(0.25);
     const c = parseConfig("review: {profile: deep}\nbudget: {max-cost-usd: 0.2}");
-    expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 320]);
+    expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 500]);
     expect(parseConfig("budget: {max-cost-usd: 0.2}", { maxCostUsd: 0.01 }).budget["max-cost-usd"]).toBe(0.01);
   });
   test("a larger budget comes with more calls, unless their number is written", () => {
     const calls = (yaml: string, maxCostUsd?: number) =>
       parseConfig(yaml, maxCostUsd === undefined ? {} : { maxCostUsd }).budget["max-model-calls"];
-    expect(calls("")).toBe(30);
-    expect(calls("budget: {max-cost-usd: 0.3}")).toBe(60);
-    // Pull request 4 needed more than 80 calls and ended with most of its 2 dollars left.
-    expect(calls("review: {profile: deep}", 2)).toBe(320);
-    expect(calls("", 0.01)).toBe(30);
+    expect(calls("")).toBe(300);
+    expect(calls("budget: {max-cost-usd: 3}")).toBe(450);
+    expect(calls("review: {profile: economy}", 0.5)).toBe(160);
+    expect(calls("", 0.01)).toBe(300);
     expect(calls("", 25)).toBe(500);
     expect(calls("budget: {max-model-calls: 40}", 2)).toBe(40);
   });
   test("a plan gets a larger budget, but only when no role is billed", () => {
     const cost = (yaml: string, overrides: Parameters<typeof parseConfig>[1] = {}) =>
       parseConfig(yaml, overrides).budget["max-cost-usd"];
-    expect(cost("review: {profile: deep}")).toBe(2);
-    expect(cost("review: {profile: deep}", { provider: "claude-code" })).toBe(10);
-    expect(cost("models: {provider: codex}")).toBe(2);
-    expect(cost("review: {profile: economy}\nmodels: {provider: codex}")).toBe(0.05);
+    const all = (overrides?: Parameters<typeof parseConfig>[1]) =>
+      ["economy", "balanced", "deep"].map((profile) => cost("", { ...overrides, profile }));
+    expect(all()).toEqual([0.25, 2, 10]);
+    expect(all({ provider: "claude-code" })).toEqual([1, 5, 25]);
     // The judge would run on the OpenAI key.
-    expect(cost("review: {profile: deep}", { provider: "claude-code", withKey: ["openai"] })).toBe(2);
-    expect(cost("models: {provider: claude-code, judge: {provider: gemini}}")).toBe(0.15);
+    expect(all({ provider: "claude-code", withKey: ["openai"] })).toEqual([0.25, 2, 10]);
+    expect(cost("models: {provider: claude-code, judge: {provider: gemini}}")).toBe(2);
     expect(cost("models: {provider: claude-code}\nbudget: {max-cost-usd: 1}")).toBe(1);
     expect(cost("models: {provider: claude-code}", { maxCostUsd: 3 })).toBe(3);
   });
@@ -49,7 +48,8 @@ describe("configuration", () => {
       return [generator.model, judge.model, escalation.model];
     };
     const deep = "review: {profile: deep}";
-    expect(models("")).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-6"]);
+    expect(models("", { maxCostUsd: 1 })).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-sonnet-5-6"]);
+    expect(models("")[2]).toBe("claude-opus-5-6");
     expect(models(deep)).toEqual(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]);
     expect(models(deep, { provider: "openai" })).toEqual(["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]);
     expect(models("", { provider: "claude-code" })[2]).toBe("claude-opus-5-6");
@@ -64,7 +64,10 @@ describe("configuration", () => {
   });
   test.each(["models: 3", "models: {escalation: 3}", "budget: 3", "models: {provider: 3}"])(
     "reports the mistake in %s",
-    (yaml) => expect(() => parseConfig(yaml)).toThrow("Invalid configuration"),
+    (yaml) => {
+      expect(() => parseConfig(yaml)).toThrow("Invalid configuration");
+      expect(() => parseConfig(yaml, { profile: "deep" })).toThrow("Invalid configuration");
+    },
   );
   test.each([
     "budget: {max-cost: 1}",
