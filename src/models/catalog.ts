@@ -42,12 +42,16 @@ export function crossVendor(
   return others.length === 0 ? null : { judge: others[0]!, escalation: others[1] ?? primary };
 }
 
-/** "small" proposes, "strong" judges. Providers that are missing here need explicit models. */
-export const DEFAULT_MODELS: Partial<Record<ProviderId, { small: string; strong: string }>> = {
-  anthropic: { small: "claude-haiku-5-5", strong: "claude-sonnet-5-6" },
-  "claude-code": { small: "claude-haiku-5-5", strong: "claude-sonnet-5-6" },
-  openai: { small: "gpt-6-luna", strong: "gpt-6.2-sol" },
-  codex: { small: "gpt-6-luna", strong: "gpt-6.2-sol" },
-  gemini: { small: "gemini-3.5-flash-lite", strong: "gemini-3.8-flash" },
+/**
+ * "small" proposes, "strong" judges and reads high-risk code, and "top" gives the second opinion on serious
+ * findings when the budget is large enough. Providers that are missing here need explicit models.
+ */
+export const DEFAULT_MODELS: Partial<Record<ProviderId, { small: string; strong: string; top?: string }>> = {
+  anthropic: { small: "claude-haiku-5-5", strong: "claude-sonnet-5-6", top: "claude-opus-5-6" },
+  "claude-code": { small: "claude-haiku-5-5", strong: "claude-sonnet-5-6", top: "claude-opus-5-6" },
+  openai: { small: "gpt-6-luna", strong: "gpt-6.2-sol", top: "gpt-6.3-astra" },
+  codex: { small: "gpt-6-luna", strong: "gpt-6.2-sol", top: "gpt-6.3-astra" },
+  gemini: { small: "gemini-3.5-flash-lite", strong: "gemini-3.8-flash", top: "gemini-4-argon" },
+  // Plans differ in which larger models they include.
   copilot: { small: "claude-haiku-5.5", strong: "claude-sonnet-5.5" },
 };

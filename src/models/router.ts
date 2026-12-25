@@ -1,6 +1,6 @@
 import { PriceTable } from "../budget/pricing.ts";
 import { ConfigError } from "../config/load.ts";
-import type { Config } from "../config/schema.ts";
+import { ROLES, type Config } from "../config/schema.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { isSubscription, type ProviderId } from "./catalog.ts";
 import { cliCommand, cliInstalled, CliProvider } from "./cli.ts";
@@ -19,8 +19,6 @@ export interface Credentials {
 
 /** Nothing to sign in with. The review is skipped, because Dependabot and forks never get secrets. */
 export class MissingCredentials extends Error {}
-
-const ROLES = ["generator", "direct-reviewer", "adversary", "judge", "escalation", "reranker"] as const;
 
 export const providersOf = (config: Config): ProviderId[] => [...new Set(ROLES.map((r) => config.models[r].provider))];
 

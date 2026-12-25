@@ -56,6 +56,10 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **More money brings more calls.** The call limit stops runaway loops, and the money is meant to be the limit that people set. When only `max-cost-usd` was raised, the calls ran out with most of the money left, and a large change stayed half reviewed. Unless `max-model-calls` is written, it now grows in proportion to the budget, up to 500. The time limit stays as it is, because it has to fit into the workflow's own.
 
+**Three sizes of model.** Most calls look for defects, and most of what they find is thrown away, so the small model does that. The strong one decides. The top one is asked last and least often, where a wrong comment or a missed one costs most. Its worst case has to fit into what discovery and judging leave, so it is only chosen from a budget of $2 on. This is settled before the review and is part of the digest.
+
+**A plan may use more than a key.** Its usage is not billed, so a small limit only left large changes half reviewed. The larger limit needs a plan behind every role: a cross-vendor judge with an API key would otherwise turn it into a bill.
+
 **No automatic model fallback.** When a model declines a request, that part is reported as not reviewed. Switching to another model silently would change the cost and send code to a model nobody chose.
 
 **The judge reasons first and decides last.** Structured output is written in the order of the schema, so the fields for evidence and reason come before the scores, and the verdict comes last. The judge does not learn who proposed a finding or how severe they thought it was. It sees the repository's conventions, because they can show that something is intended.

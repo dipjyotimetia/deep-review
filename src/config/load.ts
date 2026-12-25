@@ -1,8 +1,8 @@
 import { parseDocument } from "yaml";
 import * as z from "zod/v4";
-import { crossVendor, PROVIDERS, type ProviderId } from "../models/catalog.ts";
+import { crossVendor, DEFAULT_MODELS, isSubscription, PROVIDERS, type ProviderId } from "../models/catalog.ts";
 import { sha256 } from "../security/hash.ts";
-import { ConfigSchema, MAX_MODEL_CALLS, PROFILES, type Config, type Profile } from "./schema.ts";
+import { ConfigSchema, MAX_MODEL_CALLS, PROFILES, ROLES, type Config, type Profile } from "./schema.ts";
 
 type Json = { [key: string]: unknown };
 
@@ -17,11 +17,20 @@ const PROFILE_OVERRIDES: Record<Profile, Json> = {
   balanced: {},
   deep: {
     review: { "max-inline-comments": 20 },
-    budget: { "max-cost-usd": 0.5, "timeout-seconds": 870, "max-model-calls": 80, "max-escalations": 6 },
+    budget: { "max-cost-usd": 2, "timeout-seconds": 870, "max-model-calls": 320, "max-escalations": 6 },
     context: { "max-dependency-depth": 3, "max-tokens-per-unit": 20_000 },
     verification: { counterexamples: "all", "second-judge": "high-and-critical", "semantic-rerank": true },
   },
 };
+
+/** A plan is paid for already, so its reviews may use more. This is what the usage would cost at API prices. */
+const SUBSCRIPTION_COST_USD: Partial<Record<Profile, number>> = { balanced: 2, deep: 10 };
+
+/**
+ * From this budget on, the largest model gives the second opinion. In a smaller one the worst case of that request
+ * does not fit, and the finding would be lost.
+ */
+const TOP_MODEL_FROM_USD = 2;
 
 export interface ConfigOverrides {
   profile?: string;
@@ -68,12 +77,46 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
   if (overrides.provider !== undefined) merged = merge(merged, { models: { provider: overrides.provider } });
   if (overrides.maxCostUsd !== undefined) merged = merge(merged, { budget: { "max-cost-usd": overrides.maxCostUsd } });
 
-  merged = scaleCalls(merged, raw, profile as Profile);
   merged = pickJudges(merged, overrides.withKey ?? []);
+  merged = raiseForPlans(merged, profile as Profile, raw, overrides);
+  merged = scaleCalls(merged, raw, profile as Profile);
+  merged = pickTopModel(merged, profile as Profile);
 
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) throw new ConfigError(`Invalid configuration:\n${z.prettifyError(result.error)}`);
   return result.data;
+}
+
+const section = (json: Json, key: string): Json => (isObject(json[key]) ? json[key] : {});
+
+const usualBudget = (profile: Profile) => ConfigSchema.parse(PROFILE_OVERRIDES[profile]).budget;
+
+/** The provider of a role before the schema fills in the rest. */
+const providerOf = (merged: Json, role: (typeof ROLES)[number]): ProviderId | undefined => {
+  const models = section(merged, "models");
+  const name = section(models, role)["provider"] ?? models["provider"] ?? "anthropic";
+  return PROVIDERS.find((p) => p === name);
+};
+
+/** Only when a plan covers every role. One role with an API key is enough to turn this budget into a bill. */
+function raiseForPlans(merged: Json, profile: Profile, raw: Json, overrides: ConfigOverrides): Json {
+  const cost = SUBSCRIPTION_COST_USD[profile];
+  const written = overrides.maxCostUsd !== undefined || section(raw, "budget")["max-cost-usd"] !== undefined;
+  const covered = ROLES.every((role) => {
+    const provider = providerOf(merged, role);
+    return provider !== undefined && isSubscription(provider);
+  });
+  return cost === undefined || written || !covered ? merged : merge(merged, { budget: { "max-cost-usd": cost } });
+}
+
+/** A model that somebody chose stays. */
+function pickTopModel(merged: Json, profile: Profile): Json {
+  const cost = section(merged, "budget")["max-cost-usd"] ?? usualBudget(profile)["max-cost-usd"];
+  const provider = providerOf(merged, "escalation");
+  const top = provider && DEFAULT_MODELS[provider]?.top;
+  const written = section(section(merged, "models"), "escalation")["model"] !== undefined;
+  if (!top || written || typeof cost !== "number" || cost < TOP_MODEL_FROM_USD) return merged;
+  return merge(merged, { models: { escalation: { model: top } } });
 }
 
 /**
@@ -81,11 +124,11 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
  * keeps the calls of the profile, because the money ends the review by itself.
  */
 function scaleCalls(merged: Json, raw: Json, profile: Profile): Json {
-  const cost = isObject(merged["budget"]) ? merged["budget"]["max-cost-usd"] : undefined;
-  const written = isObject(raw["budget"]) && raw["budget"]["max-model-calls"] !== undefined;
+  const cost = section(merged, "budget")["max-cost-usd"];
+  const written = section(raw, "budget")["max-model-calls"] !== undefined;
   // Anything that is not a number is a mistake that the schema reports.
   if (written || typeof cost !== "number") return merged;
-  const usual = ConfigSchema.parse(PROFILE_OVERRIDES[profile]).budget;
+  const usual = usualBudget(profile);
   const calls = Math.round(usual["max-model-calls"] * Math.max(1, cost / usual["max-cost-usd"]));
   return merge(merged, { budget: { "max-model-calls": Math.min(MAX_MODEL_CALLS, calls) } });
 }

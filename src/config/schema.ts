@@ -20,6 +20,8 @@ const role = (tier: Tier, defaultEffort: z.infer<typeof effort>, maxOutput: numb
 
 type Tier = "small" | "strong";
 
+export const ROLES = ["generator", "direct-reviewer", "adversary", "judge", "escalation", "reranker"] as const;
+
 /** Only encrypted, or on this machine. Source code is sent to this address. */
 const isSafeUrl = (value: string): boolean => {
   const url = URL.parse(value);

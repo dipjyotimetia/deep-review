@@ -50,7 +50,7 @@ Optional, in `.github/ai-review.yml`. It is always read from the target branch, 
 ```yaml
 version: 1
 review:
-  profile: balanced          # economy ($0.05), balanced ($0.15) or deep ($0.50) per review at most
+  profile: balanced          # economy ($0.05), balanced ($0.15) or deep ($2) per review at most
   max-inline-comments: 10
 budget:
   max-cost-usd: 0.10
@@ -68,13 +68,17 @@ Outputs: `status` (`complete`, `partial`, `skipped`, `failed` or `stale`), `find
 
 Set `models.provider` in the configuration, or the action's `provider` input.
 
-| Provider | Credentials | Default models (small, strong) |
+| Provider | Credentials | Default models (small, strong, top) |
 |---|---|---|
-| `anthropic` (default) | `anthropic-api-key` | `claude-haiku-5-5`, `claude-sonnet-5-6` |
-| `openai` | `openai-api-key` | `gpt-6-luna`, `gpt-6.2-sol` |
-| `gemini` | `gemini-api-key` | `gemini-3.5-flash-lite`, `gemini-3.8-flash` |
+| `anthropic` (default) | `anthropic-api-key` | `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6` |
+| `openai` | `openai-api-key` | `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra` |
+| `gemini` | `gemini-api-key` | `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-argon` |
 | `openai-compatible` | `openai-compatible-api-key`, if the server wants one | none, set `base-url` and every `model` |
 | `claude-code`, `codex`, `copilot` | a subscription, see [docs/subscriptions.md](docs/subscriptions.md) | see there |
+
+The small model does the bulk of the work: it looks for defects, argues against them and writes the walkthrough. The strong model judges every finding and reads high-risk code itself. The top model only gives the second opinion on critical findings, and with `profile: deep` on high ones too. It needs a budget of at least $2, which `deep` has. In a smaller one the strong model does this, because the largest model's worst case would not fit and the finding would be lost.
+
+`claude-opus-5-6` is not available to organizations with zero data retention. Set `models.escalation.model` to `claude-opus-5-5` there.
 
 **Give it a second key, and another vendor judges.** A judge from another vendor does not share the blind spots of the model that proposed the finding. When the action gets a key for a second vendor, that vendor's strong model becomes the judge. Critical findings then need the approval of both, or of a third vendor if there is a key for one as well.
 
@@ -196,4 +200,4 @@ Scripted results always look perfect, because the replies are written in advance
 
 ## Cost
 
-The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. On 120 commits of four open source projects, with stand-in replies of a realistic size, the default of $0.15 finished 116 and cost $0.04 on average. Real replies can be longer. `replay` tells you the same for your repository. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd`. `max-model-calls` grows with it, unless you set it yourself. `timeout-seconds` does not, so raise it too if the summary says that the review ran out of time, and keep the workflow's `timeout-minutes` above it. About 60% of the calls go to finding defects, and the rest is kept for judging them. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.
+The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. On 120 commits of four open source projects, with stand-in replies of a realistic size, the default of $0.15 finished 116 and cost $0.04 on average. Real replies can be longer. `replay` tells you the same for your repository. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd`. `max-model-calls` grows with it, unless you set it yourself. `timeout-seconds` does not, so raise it too if the summary says that the review ran out of time, and keep the workflow's `timeout-minutes` above it. About 60% of the calls go to finding defects, and the rest is kept for judging them. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use. When a plan covers every role, the limit is higher: $2 for `balanced` and $10 for `deep`.

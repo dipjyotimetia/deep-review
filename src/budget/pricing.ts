@@ -35,6 +35,7 @@ const BUILT_IN: Record<string, PriceEntry> = {
   },
   "claude-sonnet-5-6": { standard: usdPerMillion(2, 10, 2.5, 0.1) },
   "claude-opus-5-6": { standard: usdPerMillion(4, 20, 5, 0.2) },
+  "claude-opus-5-5": { standard: usdPerMillion(4, 20, 5, 0.2) },
   "claude-sonnet-5-5": { standard: usdPerMillion(2, 10, 2.5, 0.1) },
   "gpt-6-luna": {
     standard: usdPerMillion(0.1, 0.5, 0.125, 0.01),

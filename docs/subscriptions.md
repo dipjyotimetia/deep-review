@@ -67,6 +67,7 @@ steps:
 ## What is different
 
 - The report shows plan usage at API prices, separate from money spent. The budget limits both together.
+- When a plan covers every role, `balanced` may use $2 worth and `deep` $10, instead of $0.15 and $2. As soon as one role uses an API key, the lower limits apply, because that part is billed. `max-cost-usd` overrides both.
 - Copilot does not report how long a prompt was, so that part is an estimate.
 - Each command has its own instructions, which are added to every prompt. Codex adds the most, about 12,000 tokens.
 - On your own machine, `bun src/cli.ts review --local --provider claude-code` uses the sign-in that the command already has.
