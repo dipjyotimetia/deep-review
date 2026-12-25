@@ -1,42 +1,21 @@
 name: Release
-# Releases the version of package.json as soon as main has one without a tag. main has no bundle, so the tag points
-# to a commit of its own that adds dist/.
+# Starts when somebody pushes a tag like v1.2.3, or creates one here with "Run workflow". The tag gives the version:
+# it is written to package.json, in the release and on main. main has no bundle, so the tag is moved to a commit that
+# adds dist/ to the tagged one.
 on:
   push:
-    branches: [main]
-  # To try again after a failure.
+    tags: ["v*.*.*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release from main, such as 1.2.3
+        required: true
 permissions:
   contents: read
 concurrency:
   group: release
 jobs:
-  version:
-    if: github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: version
-        run: |
-          version="$(jq -r .version package.json)"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The version in package.json has to look like 1.2.3"
-            exit 1
-          fi
-          existing="$(git ls-remote origin "refs/tags/v$version")"
-          if [ -n "$existing" ]; then
-            echo "v$version is released already. Raise the version in package.json for the next release." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          fi
   release:
-    needs: version
-    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -44,14 +23,43 @@ jobs:
       id-token: write
       attestations: write
     env:
-      TAG: ${{ needs.version.outputs.tag }}
+      MAIN: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The commit that was tagged, also when this runs again after the tag was moved.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version || github.ref_name }}
+        run: |
+          version="${REQUESTED#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A version has to look like 1.2.3"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD "origin/$MAIN"; then
+            echo "::error::Only commits on $MAIN can be released"
+            exit 1
+          fi
+          state="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$version\" and (.draft | not)) | .immutable")"
+          if [ "$state" = true ]; then
+            echo "::error::v$version is published and locked, so the bundle cannot be added. Push a tag or use Run workflow instead of publishing a release by hand, or turn off immutable releases."
+            exit 1
+          fi
+          if [ -n "$state" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::v$version is released already"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
+      - run: 'sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json'
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
       - run: bun run build
@@ -78,15 +86,27 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add --force dist
+          git add --force dist package.json
           git commit --quiet --message "Release $TAG"
-          git tag "$TAG"
+          git tag --force "$TAG"
           gh auth setup-git
-          git push origin "refs/tags/$TAG"
-          gh release create "$TAG" --verify-tag --generate-notes \
-            --notes "Pin it as \`uses: $GITHUB_REPOSITORY@$(git rev-parse HEAD) # $TAG\`" \
-            "deep-review-$TAG.tar.gz" SHA256SUMS sbom.spdx.json || {
-            # Otherwise the next attempt would stop at the tag. GitHub refuses this when the release is out after all.
-            git push --delete origin "refs/tags/$TAG"
-            exit 1
-          }
+          git push --force origin "refs/tags/$TAG"
+          assets=("deep-review-$TAG.tar.gz" SHA256SUMS sbom.spdx.json)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${assets[@]}"
+          else
+            gh release create "$TAG" --verify-tag --generate-notes \
+              --notes "Pin it as \`uses: $GITHUB_REPOSITORY@$(git rev-parse HEAD) # $TAG\`" "${assets[@]}"
+          fi
+      - name: Write the version to the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin "$MAIN"
+          git checkout --quiet --detach FETCH_HEAD
+          current="$(jq -r .version package.json)"
+          # A fix for an older version does not lower it.
+          if [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" = "$current" ]; then exit 0; fi
+          sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
+          git commit --quiet --message "Raise the version to $VERSION" package.json
+          git push origin "HEAD:refs/heads/$MAIN"
