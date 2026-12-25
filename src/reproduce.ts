@@ -6,9 +6,9 @@ import { GitHubClient } from "./github/client.ts";
 import { confirmFindings } from "./reproduce/confirm.ts";
 import { PlanSchema, ResultsSchema } from "./reproduce/contracts.ts";
 import { runPlan } from "./reproduce/sandbox.ts";
+import { cancellation, env, fail, input, logUntrusted, maskToken, setOutput } from "./runner.ts";
 
 /** Entry point of the two actions in reproduce/ and confirm/. */
-const env = (name: string): string => process.env[name]?.trim() ?? "";
 const MAX_BYTES = 512 * 1024;
 
 async function readJson<T>(path: string, schema: z.ZodType<T>, what: string): Promise<T> {
@@ -22,44 +22,38 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, what: string): Pr
 }
 
 async function main(): Promise<void> {
-  const token = env("DEEP_REVIEW_GITHUB_TOKEN");
-  if (token) core.setSecret(token);
+  const token = input("github-token");
+  maskToken(token);
   const repository = env("GITHUB_REPOSITORY");
-  const plan = await readJson(env("DEEP_REVIEW_PLAN_PATH"), PlanSchema, "plan");
+  const plan = await readJson(input("plan-path"), PlanSchema, "plan");
   if (plan.repository !== repository) throw new Error("The plan belongs to another repository");
 
   if (process.argv[2] === "confirm") {
-    const results = await readJson(env("DEEP_REVIEW_RESULTS_PATH"), ResultsSchema, "results file");
+    const results = await readJson(input("results-path"), ResultsSchema, "results file");
     const github = new GitHubClient(token, repository, plan.pullRequest, env("GITHUB_API_URL") || undefined);
     const { confirmed, reason } = await confirmFindings(
       github,
       plan,
       results,
-      env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]",
+      input("bot-login") || "github-actions[bot]",
     );
-    core.setOutput("confirmed", confirmed);
+    setOutput("confirmed", confirmed);
     core.info(confirmed > 0 ? `Reproduced ${confirmed} finding(s)` : `Nothing to confirm: ${reason}`);
     return;
   }
 
-  const cancel = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
-    process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
+  const signal = cancellation();
   const repo = await GitRepo.fetchCommits(
     `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}.git`,
     [plan.baseSha, plan.headSha],
     token || null,
-    cancel.signal,
+    signal,
   );
-  // The tests can print anything, including text that the runner would take for a command.
-  const quote = crypto.randomUUID();
   try {
-    const results = await runPlan(plan, repo, cancel.signal, (text) =>
-      process.stdout.write(`::stop-commands::${quote}\n${text}\n::${quote}::\n`),
-    );
+    const results = await runPlan(plan, repo, signal, logUntrusted);
     const path = join(env("RUNNER_TEMP") || ".", "deep-review-results.json");
     await Bun.write(path, JSON.stringify(results));
-    core.setOutput("results-path", path);
+    setOutput("results-path", path);
   } finally {
     await repo.dispose();
   }
@@ -68,6 +62,6 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (error) {
-  core.setFailed(error instanceof Error ? error.message : String(error));
+  fail(error);
 }
 process.exit(process.exitCode ?? 0);

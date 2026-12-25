@@ -16,9 +16,7 @@ name: AI Code Review
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 concurrency:
   # Other labels get a group of their own, so that they do not cancel a review that is running.
   group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name != 'ai-review-approved' && format('-{0}', github.run_id) || '' }}
@@ -28,6 +26,9 @@ jobs:
     if: github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'ai-review-approved')
     runs-on: ubuntu-latest
     timeout-minutes: 30 # longer than the time limit of any profile
+    permissions:
+      contents: read
+      pull-requests: write # publishes the review
     steps:
       - uses: dipjyotimetia/deep-review@FULL_COMMIT_SHA
         with:
@@ -124,6 +125,8 @@ Artifacts are in public preview. To see the tab, turn on "Pull Request Artifacts
 Start the reply with those words. Only owners, members and collaborators count, and GitHub does not always show the workflow that somebody is a member of the organisation when they keep that private. Replies are read when a review runs, so after the next push. `review.read-replies: false` turns this off.
 
 When people turn down the same kind of finding again and again, in more than one pull request, the summary suggests adding a line to `.github/review-rules.md`. It never hides findings by itself.
+
+**Debug a run.** "Re-run jobs" with "Enable debug logging" shows every stage and model call, without changing the configuration. `observability.log-level: debug` does the same for every run. The log holds locations, counts and decisions, never source code or prompts.
 
 **Keep the report.** It has every decision, also about findings that were not published, and it is what you need to tune the limits. Give the step `id: review` and add:
 

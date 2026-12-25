@@ -178,7 +178,7 @@ export async function publishFollowUps(
 }
 
 /** A note that could not be written is tried again by the next review. */
-function ignoreRefusal(error: unknown): void {
+function ignoreRefusal(error: unknown): asserts error is GitHubError {
   if (!(error instanceof GitHubError)) throw error;
 }
 
@@ -197,7 +197,7 @@ export async function publishWalkthrough(
     return await github.putArtifact(ARTIFACT_NAME, body, headSha);
   } catch (error) {
     ignoreRefusal(error);
-    telemetry.log("warn", "the walkthrough was not published", { reason: (error as GitHubError).message });
+    telemetry.log("warn", "the walkthrough was not published", { reason: error.message });
     return null;
   }
 }

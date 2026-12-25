@@ -22,6 +22,15 @@ const SECRETS: RegExp[] = [
 const ASSIGNED_SECRET =
   /((?:password|passwd|secret|api_?key|access_?token|auth_?token|private_?key)["']?\s*[:=]\s*["'])([^"'\s]{8,})(["'])/gi;
 
+/** Percent-encoded or not. A stray "%" is no reason to fail. */
+export function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Keeps the number of lines, so that line numbers stay right. */
 export function redactSecrets(text: string): string {
   let out = text;

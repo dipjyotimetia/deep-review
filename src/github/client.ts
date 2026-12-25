@@ -1,4 +1,5 @@
 import { getOctokit } from "@actions/github";
+import * as z from "zod/v4";
 import {
   GitHubError,
   type Comment,
@@ -12,6 +13,9 @@ const READ_ATTEMPTS = 3;
 const TIMEOUT_MS = 20_000;
 const MAX_RECENT_PAGES = 3;
 const INSIDERS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/** Not in Octokit's types yet, so it is checked instead. */
+const ArtifactReply = z.object({ number: z.int().positive() });
 
 export class GitHubClient implements GitHubPort {
   private readonly octokit: ReturnType<typeof getOctokit>;
@@ -175,7 +179,9 @@ export class GitHubClient implements GitHubPort {
         request,
       }),
     );
-    return (reply.data as { number: number }).number;
+    const artifact = ArtifactReply.safeParse(reply.data);
+    if (!artifact.success) throw new GitHubError("GitHub gave an unexpected reply", "ambiguous", null);
+    return artifact.data.number;
   }
 
   private async all(
@@ -261,8 +267,7 @@ const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: S
 }`;
 
 function toGitHubError(error: unknown): GitHubError {
-  const status =
-    typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : null;
+  const status = error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : null;
   // GraphQL answers with status 200 and a list of errors.
   if (error instanceof Error && error.name === "GraphqlResponseError")
     return new GitHubError("GitHub refused the query", "rejected", null);

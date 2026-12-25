@@ -5,7 +5,7 @@ import type { RuleText } from "../analysis/static.ts";
 import { hypothesis } from "../analysis/static.ts";
 import type { Candidate, ChangeUnit } from "../contracts.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
-import { redactSecrets, revealInvisible } from "../security/text.ts";
+import { decoded, redactSecrets, revealInvisible } from "../security/text.ts";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES = 20;
@@ -136,13 +136,7 @@ export function linterFindings(
 
 /** Tools write absolute paths, `file://` addresses or paths relative to anything. The longest match wins. */
 function* suffixes(uri: string): Generator<string> {
-  let path = uri.replace(/^file:\/\/[^/]*/, "").replaceAll("\\", "/");
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // Not encoded.
-  }
-  path = path.replace(/^(\.?\/)+/, "");
+  const path = decoded(uri.replace(/^file:\/\/[^/]*/, "").replaceAll("\\", "/")).replace(/^(\.?\/)+/, "");
   const absolute = /^(file:|\/|[A-Za-z]:)/.test(uri);
   yield path;
   if (!absolute) return;
