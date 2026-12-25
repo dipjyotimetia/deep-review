@@ -1,0 +1,126 @@
+src/evals/harness.ts
+  s_866188f06a63d1::t_04fa6902493cb5 42-43,176
+  s_866188f06a63d1::t_0504dbe0be63e8 178,181
+tests/reproduce.test.ts
+  s_866188f06a63d1::t_2062732f65298d 37
+src/cli.ts
+  s_866188f06a63d1::t_9d2220387a6a30 126-128,161,165-166
+  s_866188f06a63d1::t_04fa6902493cb5 162,178
+tests/policy.test.ts
+  s_866188f06a63d1::t_0504dbe0be63e8 101-105
+src/models/provider.ts
+  s_866188f06a63d1::t_04fa6902493cb5 10
+src/action.ts
+  s_866188f06a63d1::t_9d2220387a6a30 48,53-54
+  s_866188f06a63d1::t_04fa6902493cb5 49-50,65,85-90
+evals/cases/ts-spread-change-is-explained/head/src/show.ts
+  s_866188f06a63d1::t_c5c582c3aebd18 1-10
+src/github/render.ts
+  s_866188f06a63d1::t_04fa6902493cb5 45,66
+src/config/schema.ts
+  s_866188f06a63d1::t_04fa6902493cb5 187-188
+tests/walkthrough.test.ts
+  s_866188f06a63d1::t_9d2220387a6a30 8,82
+  s_866188f06a63d1::t_c5c582c3aebd18 1-7,9-81,83,85-114,131-141,144,147-170
+  s_866188f06a63d1::t_5898620376ff2a 143
+  s_866188f06a63d1::t_0504dbe0be63e8 84,115-130,142,145-146
+src/github/publisher.ts
+  s_866188f06a63d1::t_9d2220387a6a30 3,6,153-165
+  s_866188f06a63d1::t_089f6f46734d50 166-167
+prompts/explain.md
+  s_866188f06a63d1::t_9d2220387a6a30 15
+  s_866188f06a63d1::t_04fa6902493cb5 1-14
+evals/cases/ts-spread-change-is-explained/case.json
+  s_866188f06a63d1::t_c5c582c3aebd18 1-14
+README.md
+  s_866188f06a63d1::t_c5c582c3aebd18 104-107,178,195
+  s_866188f06a63d1::t_0504dbe0be63e8 38-39
+src/orchestrator/review.ts
+  s_866188f06a63d1::t_0504dbe0be63e8 192-193
+  s_866188f06a63d1::t_9d2220387a6a30 9,23,33-34,61-63,86,177,189,236
+  s_866188f06a63d1::t_04fa6902493cb5 57-58,233
+  s_866188f06a63d1::t_2062732f65298d 194,212
+docs/subscriptions.md
+  s_866188f06a63d1::t_0504dbe0be63e8 49-50
+  s_866188f06a63d1::t_50d28e7bd7302e 13
+src/evals/scripted.ts
+  s_866188f06a63d1::t_04fa6902493cb5 97-102
+src/orchestrator/pipeline.ts
+  s_866188f06a63d1::t_04fa6902493cb5 41,55-56,68,379-382,385,387-390,394-395,400,403,414
+  s_866188f06a63d1::t_0504dbe0be63e8 3,24,105-109,113,383-384,386,391-393,396-399,401-402,411,415-418
+src/evals/replay.ts
+  s_866188f06a63d1::t_0504dbe0be63e8 139-140
+  s_866188f06a63d1::t_04fa6902493cb5 22,65-66
+docs/threat-model.md
+  s_866188f06a63d1::t_c5c582c3aebd18 9,17
+docs/architecture.md
+  s_866188f06a63d1::t_c5c582c3aebd18 22,31,98-101
+  s_866188f06a63d1::t_0504dbe0be63e8 97
+  s_866188f06a63d1::t_44701a56d93c15 102
+evals/cases/docs-only/case.json
+  s_866188f06a63d1::t_c5c582c3aebd18 12-13
+evals/cases/ts-spread-change-is-explained/base/src/show.ts
+  s_866188f06a63d1::t_c5c582c3aebd18 1-5
+schemas/config.schema.json
+  s_866188f06a63d1::t_5898620376ff2a 644-652
+src/contracts.ts
+  s_866188f06a63d1::t_04fa6902493cb5 191-207
+evals/cases/ts-spread-change-is-explained/head/src/filter.ts
+  s_866188f06a63d1::t_cf63da7c6dca14 20-26
+  s_866188f06a63d1::t_c5c582c3aebd18 1-19
+evals/cases/ts-spread-change-is-explained/head/src/parse.ts
+  s_866188f06a63d1::t_c5c582c3aebd18 1-19
+evals/cases/ts-spread-change-is-explained/base/src/parse.ts
+  s_866188f06a63d1::t_c5c582c3aebd18 1-9
+.github/workflows/self-review.yml
+  s_866188f06a63d1::t_0504dbe0be63e8 3-5,10,14-15,17,19,25,27-28
+  s_866188f06a63d1::t_50d28e7bd7302e 26
+src/github/port.ts
+  s_866188f06a63d1::t_04fa6902493cb5 75-76
+tests/review.test.ts
+  s_866188f06a63d1::t_9d2220387a6a30 13,45
+tests/helpers.ts
+  s_866188f06a63d1::t_04fa6902493cb5 97-103
+  s_866188f06a63d1::t_9d2220387a6a30 7-9,109-136
+  s_866188f06a63d1::t_2ea334e68741d1 137-138
+src/github/client.ts
+  s_866188f06a63d1::t_04fa6902493cb5 100-110,149,151
+src/reviewers/generate.ts
+  s_866188f06a63d1::t_9d2220387a6a30 23-25,29
+  s_866188f06a63d1::t_0504dbe0be63e8 80-82
+  s_866188f06a63d1::t_04fa6902493cb5 75-76,89-94,99
+evals/README.md
+  s_866188f06a63d1::t_c5c582c3aebd18 16
+src/security/text.ts
+  s_866188f06a63d1::t_0504dbe0be63e8 40-41
+  s_866188f06a63d1::t_9d2220387a6a30 79-80
+  s_866188f06a63d1::t_04fa6902493cb5 78,81
+src/walkthrough/write.ts
+  s_866188f06a63d1::t_0504dbe0be63e8 22-23,50
+  s_866188f06a63d1::t_04fa6902493cb5 1-6,8-21,24-49,51-81
+  s_866188f06a63d1::t_9d2220387a6a30 7
+src/walkthrough/render.ts
+  s_866188f06a63d1::t_9d2220387a6a30 40-41
+  s_866188f06a63d1::t_04fa6902493cb5 1-39,42-60
+src/orchestrator/coverage.ts
+  s_866188f06a63d1::t_04fa6902493cb5 119-120
+  s_866188f06a63d1::t_9d2220387a6a30 150,152-153
+src/version.ts
+  s_866188f06a63d1::t_04fa6902493cb5 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8dce28cc982e8934215b0261d93c82596d2e3ff4",
+  "prompts": {},
+  "sessions": {
+    "s_866188f06a63d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5054ac66-db6d-4970-ad0b-95a2ec57b82b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
