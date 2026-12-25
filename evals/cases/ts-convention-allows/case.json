@@ -1,0 +1,33 @@
+{
+  "description": "Overwriting without a check looks like lost data, but the repository's conventions ask for it. The judge has to see them.",
+  "tags": [
+    "typescript",
+    "clean",
+    "conventions"
+  ],
+  "pullRequest": {
+    "title": "Keep the latest reading",
+    "body": ""
+  },
+  "defects": [],
+  "rules": "Readings are last-write-wins. `store` must overwrite an existing reading for the same sensor and must not throw.\n",
+  "scripted": [
+    {
+      "title": "Earlier readings are silently overwritten",
+      "claim": "store no longer rejects a second reading for the same sensor, so the first one is lost.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "src/readings.ts",
+        "quote": "  readings.set(next.sensor, next);"
+      },
+      "symbols": [
+        "store"
+      ],
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "The repository conventions ask for last-write-wins."
+      }
+    }
+  ]
+}

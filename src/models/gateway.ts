@@ -10,6 +10,10 @@ const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 20_000;
 /** The provider calls its own token count an estimate. */
 const COUNT_MARGIN = 1.05;
+/** With less than this share of its output limit, a request is more likely to be cut off than to be useful. */
+const MIN_OUTPUT_SHARE = 0.5;
+/** The configuration's own upper bound for one reply. */
+const MAX_OUTPUT_TOKENS = 32_000;
 
 export class ModelUnavailable extends Error {}
 
@@ -45,20 +49,25 @@ export class ModelGateway {
     const subscription = isSubscription(request.provider);
     // Only Anthropic lets us decide what is cached. Elsewhere, any prompt may be written to a cache.
     const caching = request.cacheSystem || request.provider !== "anthropic";
-    const worstCase = prices.worstCaseMicros(request.model, promptTokens, request.maxOutputTokens, caching);
+    const cost = (outputTokens: number) => prices.worstCaseMicros(request.model, promptTokens, outputTokens, caching);
+    let wanted = request.maxOutputTokens;
+    let least = Math.ceil(wanted * MIN_OUTPUT_SHARE);
     let schemaRecoveries = 0;
 
     for (let attempt = 1; ; attempt++) {
-      const reservation = await this.budget.reserve(worstCase, phase, this.signal);
+      // The last request of a review often finds less money than its full limit needs. A lower limit keeps the
+      // reservation honest and still gets an answer. Usually that request is the second opinion on a critical finding.
+      const reservation = await this.budget.reserve(cost(wanted), phase, this.signal, cost(least));
+      const granted = reservation.micros === cost(wanted) ? wanted : Math.max(least, Math.min(wanted, prices.affordableOutput(request.model, promptTokens, reservation.micros, caching)));
       let reply;
       try {
-        reply = await this.provider.generate(request, this.signal);
+        reply = await this.provider.generate({ ...request, maxOutputTokens: granted }, this.signal);
       } catch (error) {
         const failure = error instanceof ProviderError ? error : new ProviderError("Provider crashed", "ambiguous", false);
         if (failure.billing === "unbilled") this.budget.cancel(reservation);
         else {
           this.budget.retain(reservation);
-          if (subscription) this.telemetry.subscriptionMicros += worstCase;
+          if (subscription) this.telemetry.subscriptionMicros += reservation.micros;
         }
         this.telemetry.count("review_llm_errors_total");
         if (!failure.retryable || attempt >= MAX_ATTEMPTS || this.signal.aborted) throw new ModelUnavailable(failure.message);
@@ -68,10 +77,10 @@ export class ModelGateway {
         continue;
       }
 
-      const cost = prices.costMicros(request.model, reply.usage);
-      this.budget.settle(reservation, cost);
-      if (subscription) this.telemetry.subscriptionMicros += cost;
-      this.telemetry.modelCall(request.task, `${request.provider}/${request.model}`, reply.usage, cost);
+      const spent = prices.costMicros(request.model, reply.usage);
+      this.budget.settle(reservation, spent);
+      if (subscription) this.telemetry.subscriptionMicros += spent;
+      this.telemetry.modelCall(request.task, `${request.provider}/${request.model}`, reply.usage, spent);
 
       if (reply.stop === "refused") throw new ModelUnavailable("The model declined the request");
       if (reply.stop === "complete") {
@@ -81,6 +90,11 @@ export class ModelGateway {
       // One more try for a malformed or cut-off reply. A second failure means the prompt is the problem.
       if (schemaRecoveries++ >= 1) throw new ModelUnavailable(`The model did not return a usable reply (${reply.stop})`);
       this.telemetry.count("review_schema_recoveries_total");
+      if (reply.stop === "truncated") {
+        // The same limit would cut it off at the same place.
+        least = Math.min(granted + 1, MAX_OUTPUT_TOKENS);
+        wanted = Math.max(least, Math.min(granted * 2, MAX_OUTPUT_TOKENS));
+      }
     }
   }
 

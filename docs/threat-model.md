@@ -10,6 +10,7 @@ The job holds an API key and a token that can write to pull requests, and it rea
 | Secrets in prompts | Known formats and assigned credentials are redacted before a request | Formats that the patterns do not know |
 | Agent tools of a subscription's command | All tools are turned off, the environment holds only that command's sign-in, and it starts in an empty directory. A reply that used a tool is dropped | A new version of the command could add a tool. Pin the version you install |
 | Key exposure | Keys are masked, not logged, not in the report. The git token is passed through the environment and not on a command line | |
+| Code hidden behind a "generated" marker | The marker only counts when the target branch has it. New files and migrations are always reviewed | A file that is marked on the target branch can be edited by hand without a review |
 | Cost attacks | Fork label, budget per review, call limit, time limit, concurrency group | An approved fork can use the budget again with every push |
 | Malicious Markdown | HTML, links, images, mentions, issue references and commands are removed from model text | |
 | Forged state | Hidden markers only count in comments by the bot account | Another workflow that also posts as `github-actions[bot]` is trusted. Use a GitHub App token and `bot-login` to separate them |

@@ -3,7 +3,7 @@ import type { Config } from "../config/schema.ts";
 import type { ReviewSnapshot } from "../contracts.ts";
 import { estimateTokens } from "../evidence/store.ts";
 import { GitRepo } from "../git/repo.ts";
-import { knownFindings, previousSummary, type SummaryState } from "../github/metadata.ts";
+import { feedbackOn, knownFindings, previousSummary, type SummaryState } from "../github/metadata.ts";
 import type { GitHubPort, PullRequest } from "../github/port.ts";
 import { isCurrent, publishFindings, publishFixed, publishSummary, type PublicationResult } from "../github/publisher.ts";
 import { renderSummary } from "../github/render.ts";
@@ -116,9 +116,11 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     const since = options.force ? null : await incrementalStart(previous?.state ?? null, snapshot, config, repo);
     timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 - (Date.now() - telemetry.startedAt));
 
-    const known = knownFindings(await github.reviewComments(), bot);
+    const comments = await github.reviewComments();
+    const known = knownFindings(comments, bot);
     // Resolved by a person. That is their decision, so it is neither checked nor posted again.
     const settled = new Set(known.length === 0 ? [] : (await github.reviewThreads().catch(() => [])).filter((t) => t.resolved).map((t) => t.commentId));
+    const feedback = feedbackOn(comments, bot, settled);
 
     telemetry.log("info", "review started", { pullRequest: pr.number, head: pr.headSha, mergeBase: mergeBaseSha, incremental: since !== null });
     const result = await telemetry.span("review.run", async () =>
@@ -158,7 +160,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       return { report, summary: renderSummary(report, null), sarif: null, plan: null };
     }
 
-    const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result);
+    const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result, feedback);
+    const unposted = publication.unattached.length + result.overflow.length;
     const summary = renderSummary(
       report,
       {
@@ -167,10 +170,13 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
         mergeBase: snapshot.mergeBaseSha,
         config: snapshot.configDigest,
         engine: ENGINE_VERSION,
+        policy: POLICY_VERSION,
         // Anything short of complete makes the next run start over.
         complete: result.status === "complete",
+        ...(unposted > 0 ? { unposted } : {}),
       },
       publication.unattached,
+      result.overflow,
     );
     if (!options.dryRun && config.publication["update-summary"]) await publishSummary(github, summary, bot, options.retryBackoffMs);
     const posted = new Set(publication.posted.map((f) => f.fingerprint));
@@ -217,10 +223,13 @@ function whyNotReviewed(pr: PullRequest, config: Config): string | null {
   return null;
 }
 
-/** A partial, reconfigured or rebased review cannot be continued, because nobody vouches for the rest. */
+/**
+ * A partial, reconfigured or rebased review cannot be continued, because nobody vouches for the rest. Neither can
+ * one that verified more than it commented on: the next summary replaces the only place that mentions those findings.
+ */
 async function incrementalStart(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo): Promise<string | null> {
-  if (config.review.mode !== "incremental" || !previous?.complete) return null;
-  if (previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.mergeBase !== now.mergeBaseSha) return null;
+  if (config.review.mode !== "incremental" || !previous?.complete || previous.unposted) return null;
+  if (previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion || previous.mergeBase !== now.mergeBaseSha) return null;
   if (previous.head === now.headSha) return null;
   return (await repo.tryFetch(previous.head)) ? previous.head : null;
 }

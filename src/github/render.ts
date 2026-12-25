@@ -14,7 +14,7 @@ export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView, h
     .filter((e) => e !== null)
     .slice(0, 6)
     .map((e) => `- ${safeCode(`${e.path}:${e.lines}`)}${e.revision === "base" ? " (before this change)" : ""}`);
-  const how = f.evidenceLevel === "E4" ? "Proven by a static rule" : f.judgements > 1 ? "Confirmed by two independent checks" : "Independently checked";
+  const how = f.evidenceLevel === "E4" ? "Proven by a static rule" : f.judgements > 1 ? "Checked twice" : "Independently checked";
   return [
     `**${LABEL[f.finalSeverity]}: ${safeInline(f.title)}**`,
     safeMarkdown(f.claim),
@@ -22,7 +22,7 @@ export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView, h
     `**Effect:** ${safeMarkdown(f.impact, 600)}`,
     `**Suggested fix:** ${safeMarkdown(f.remediation, 800)}`,
     `<details><summary>Evidence</summary>\n\n${cited.join("\n")}\n\n</details>`,
-    `<sub>${sentence(f.category.replace("-", " "))} · ${how}</sub>`,
+    `<sub>${sentence(f.category.replace("-", " "))} · ${how} · Useful? React with 👍 or 👎</sub>`,
     findingMark(f, head),
   ].join("\n\n");
 }
@@ -35,7 +35,11 @@ const STATUS_TEXT = {
   stale: "Review out of date",
 } as const;
 
-export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = []): string {
+/** A summary comment has a size limit. */
+const MAX_LISTED = 20;
+const listed = (f: ApprovedFinding): string => `- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`;
+
+export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = []): string {
   const { coverage: c, findings } = report;
   const lines: string[] = [`### Deep Review: ${STATUS_TEXT[report.status]}`, ""];
   if (report.statusReasons.length > 0) {
@@ -49,12 +53,15 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
     }
     if (findings.alreadyReported > 0) lines.push(`${findings.alreadyReported} finding(s) already have a comment from an earlier review.`, "");
     if (findings.fixed > 0) lines.push(`${findings.fixed} earlier finding(s) fixed since they were reported.`, "");
-    if (findings.overflow > 0) lines.push(`${findings.overflow} more verified finding(s) went over the comment limit.`, "");
+    if (findings.overflow > 0) {
+      const count = `${findings.overflow} more verified finding(s) went over the comment limit.`;
+      if (overflow.length === 0) lines.push(count, "");
+      else lines.push(`<details><summary>${count}</summary>`, "", ...overflow.slice(0, MAX_LISTED).map(listed), ...(overflow.length > MAX_LISTED ? [`- and ${overflow.length - MAX_LISTED} more in the report`] : []), "", "</details>", "");
+    }
   }
   if (unattached.length > 0) {
     lines.push("GitHub did not accept a line position for these:", "");
-    for (const f of unattached) lines.push(`- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`);
-    lines.push("");
+    lines.push(...unattached.map(listed), "");
   }
   if (c && findings) {
     const facts = [

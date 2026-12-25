@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # After a runtime dependency changes, run `bun run build` on the branch: CI checks that dist/ matches.
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    # Bad releases are usually found within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      dependencies:
+        patterns: ["*"]
+    ignore:
+      # Stays on version 6 for its compiler API.
+      - dependency-name: typescript6
+  - package-ecosystem: github-actions
+    directories: [/, /confirm, /reproduce]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

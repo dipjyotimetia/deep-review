@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { configDigest, parseConfig } from "./config/load.ts";
 import type { Config } from "./config/schema.ts";
 import type { ReviewSnapshot } from "./contracts.ts";
-import { EXPERIMENTS, loadCases, runCase, summarise, type CaseResult, type Experiment } from "./evals/harness.ts";
+import { EXPERIMENTS, loadCases, runCase, stability, summarise, type CaseResult, type Experiment } from "./evals/harness.ts";
 import { FORMATS, importBenchmark, type Format, type Lookup } from "./evals/importers.ts";
 import { modelMatcher, type Matcher } from "./evals/matcher.ts";
 import { ScriptedProvider } from "./evals/scripted.ts";
@@ -26,7 +26,7 @@ const USAGE = `deep-review ${ENGINE_VERSION}
   reviewer review --local [--base main] [--head HEAD]      review local commits and print the result
   reviewer review --repo owner/repo --pr 142 [--dry-run]   review a pull request
   reviewer explain --finding F-001 [--report FILE]         show why a finding was published or dropped
-  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME]
+  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME] [--runs N]
   reviewer import --format reviewbench|martian|swe-prbench --input DIR --output DIR [--limit N]
   reviewer config validate [FILE]
 
@@ -63,6 +63,7 @@ const { values, positionals } = parseArgs({
     input: { type: "string" },
     output: { type: "string" },
     limit: { type: "string" },
+    runs: { type: "string", default: "1" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -198,6 +199,8 @@ async function evaluate(): Promise<number> {
   const scripted = values.provider === "scripted";
   const names = (values.experiment === "all" ? Object.keys(EXPERIMENTS) : [values.experiment]) as Experiment[];
   for (const n of names) if (!(n in EXPERIMENTS)) throw new UsageError(`Unknown experiment ${n}`);
+  const runs = Number(values.runs);
+  if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new UsageError("--runs must be a whole number from 1 to 10");
   const cases = await loadCases(values.dataset);
   const yaml = values.config ? await Bun.file(values.config).text() : null;
   const config = parseConfig(yaml, scripted ? {} : overrides());
@@ -205,28 +208,30 @@ async function evaluate(): Promise<number> {
   let matcher: Matcher | undefined;
   if (!scripted && cases.some((c) => c.defects.some((d) => !d.lines))) {
     const matching = values["match-provider"] ? parseConfig(null, { provider: values["match-provider"] }) : config;
+    if (!values["match-provider"]) console.warn("Warning: the provider that is being measured also decides which comments are right. Use --match-provider to pick another one.\n");
     matcher = modelMatcher(createProvider(matching), matching);
   }
   if (!scripted) {
-    const ceiling = cases.length * names.length * config.budget["max-cost-usd"];
-    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), against the real API. Spending limit: $${ceiling.toFixed(2)}`);
+    const ceiling = cases.length * names.length * runs * config.budget["max-cost-usd"];
+    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), ${runs} run(s) each, against the real API. Spending limit: $${ceiling.toFixed(2)}`);
   } else console.log("Scripted replies: this checks the pipeline's decisions. It does not measure model quality.\n");
 
   const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider ?? config.models.provider, dataset: values.dataset, at: new Date().toISOString() };
   let regressions = 0;
   for (const name of names) {
-    const results: CaseResult[] = [];
+    const rounds = Array.from({ length: runs }, (): CaseResult[] => []);
     // Each case has its own repository and budget, so they can run side by side.
-    const queue = cases.entries();
+    const queue = rounds.flatMap((round) => cases.map((c, i) => [round, i, c] as const)).values();
     await Promise.all(
       Array.from({ length: 4 }, async () => {
-        for (const [i, c] of queue) {
+        for (const [round, i, c] of queue) {
           const provider = scripted ? new ScriptedProvider(c.scripted) : createProvider(config);
           const { result: _, ...r } = await runCase(c, name, provider, config, signal, matcher);
-          results[i] = r;
+          round[i] = r;
         }
       }),
     );
+    const results = rounds.flat();
     for (const r of results) {
       const good = r.falsePositives === 0 && r.missed.length === 0;
       if (!good) regressions++;
@@ -234,11 +239,13 @@ async function evaluate(): Promise<number> {
         console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}`);
       }
     }
-    const m = summarise(results);
+    const m = { ...summarise(results), stability: stability(rounds) };
     const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
     console.log(
       `${name.padEnd(14)} precision ${pct(m.precision)}  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
     );
+    if (m.judgePrecision !== null || m.judgeRecall !== null) console.log(`${"".padEnd(14)} judge alone: precision ${pct(m.judgePrecision)}  recall ${pct(m.judgeRecall)}`);
+    if (m.stability !== null) console.log(`${"".padEnd(14)} same result in all ${runs} runs: ${pct(m.stability)} of cases`);
     report[name] = { metrics: m, cases: results };
   }
   const path = join("evals/reports", `${values.provider ?? config.models.provider}-${Date.now()}.json`);

@@ -130,28 +130,32 @@ export const CounterexampleSchema = z.object({
 });
 export type Counterexamples = z.infer<typeof CounterexampleSchema>;
 
+/**
+ * The order matters. Models write the fields from top to bottom, so the evidence and the reasoning come first and
+ * the verdict last. The other way round, the reason would only defend a verdict that is already written down.
+ */
 export const VerdictSchema = z.object({
-  verdict: z.enum(["accept", "reject", "abstain"]),
-  technical_correctness: z.number().describe("0 to 100"),
-  evidence_sufficiency: z.number().describe("0 to 100"),
-  regression_relevance: z.number().describe("0 to 100"),
-  actionability: z.number().describe("0 to 100"),
-  present_in_base: z
-    .enum(["no", "unchanged", "worsened", "unknown"])
-    .describe("Whether the defect already exists in the base revision"),
-  verified_severity: z.enum(SEVERITIES),
   supporting_evidence_ids: z.array(z.string()),
   contradicting_evidence_ids: z.array(z.string()),
   missing_evidence: z.array(z.string()).describe("Identifiers whose definitions are needed to decide; empty if none"),
   unresolved_assumptions: z.array(z.string()),
   decision_reason: z.string().describe("One or two sentences citing evidence IDs"),
+  present_in_base: z
+    .enum(["no", "unchanged", "worsened", "unknown"])
+    .describe("Whether the defect already exists in the base revision"),
+  technical_correctness: z.number().describe("0 to 100"),
+  evidence_sufficiency: z.number().describe("0 to 100"),
+  regression_relevance: z.number().describe("0 to 100"),
+  actionability: z.number().describe("0 to 100"),
+  verified_severity: z.enum(SEVERITIES),
+  verdict: z.enum(["accept", "reject", "abstain"]),
 });
 export type Verdict = z.infer<typeof VerdictSchema>;
 
 export const RevalidationSchema = z.object({
-  status: z.enum(["fixed", "present", "unclear"]),
   supporting_evidence_ids: z.array(z.string()),
   reason: z.string().describe("One sentence that says what changed"),
+  status: z.enum(["fixed", "present", "unclear"]),
 });
 
 export const ReproductionSchema = z.object({

@@ -160,6 +160,9 @@ export const ConfigSchema = z.strictObject({
           "**/dist/**",
           "**/generated/**",
           "**/*.min.js",
+          "**/*.min.css",
+          "**/*.map",
+          "**/npm-shrinkwrap.json",
           "**/*.snap",
         ]),
     })

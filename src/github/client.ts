@@ -92,12 +92,12 @@ export class GitHubClient implements GitHubPort {
   }
 
   private async all(
-    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string } | null }[] }>,
+    fetchPage: (page: number, request: { signal: AbortSignal }) => Promise<{ data: { id: number; body?: string | null; user: { login: string } | null; reactions?: { "+1": number; "-1": number } }[] }>,
   ): Promise<Comment[]> {
     const out: Comment[] = [];
     for (let page = 1; ; page++) {
       const { data } = await this.read((request) => fetchPage(page, request));
-      for (const c of data) out.push({ id: c.id, author: c.user?.login ?? "", body: c.body ?? "" });
+      for (const c of data) out.push({ id: c.id, author: c.user?.login ?? "", body: c.body ?? "", reactions: { up: c.reactions?.["+1"] ?? 0, down: c.reactions?.["-1"] ?? 0 } });
       if (data.length < 100) return out;
     }
   }

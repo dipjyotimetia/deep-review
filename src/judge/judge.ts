@@ -28,6 +28,8 @@ export interface JudgeContext {
   retriever: Retriever;
   renderer: EvidenceRenderer;
   config: Config;
+  /** Project conventions from the target branch. They can show that something is intended. */
+  rulesText: string;
   cacheSystem: boolean;
 }
 
@@ -148,6 +150,9 @@ async function challenge(c: VerifiedCandidate, evidence: Evidence[], ctx: JudgeC
   );
 }
 
+const judgeSystem = (rulesText: string): string =>
+  rulesText ? `${judgePrompt}\n## Repository conventions\n\nThese come from the target branch.\n\n${rulesText}` : judgePrompt;
+
 async function judge(
   c: VerifiedCandidate,
   evidence: Evidence[],
@@ -161,7 +166,7 @@ async function judge(
     {
       task,
       ...roleSettings(role),
-      system: judgePrompt,
+      system: judgeSystem(ctx.rulesText),
       cacheSystem: ctx.cacheSystem,
       user: untrusted(
         [

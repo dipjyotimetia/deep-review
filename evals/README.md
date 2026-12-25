@@ -13,7 +13,7 @@ Instead of `base/` and `head/`, `case.json` can name a public repository and two
 
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
-`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models.
+`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions.
 
 ## Public benchmarks
 
@@ -37,8 +37,10 @@ These sets also count style, tests and documentation, which this reviewer leaves
 ## Reading the numbers
 
 - Precision is `n/a` when nothing was published. A silent reviewer does not have perfect precision.
+- "Judge alone" compares only the judge's decisions with the reference. Low judge precision means that it lets bad proposals through. Low judge recall means that it throws good ones away, and then a better reviewer prompt will not help. Defects without a position are left out.
+- `--runs 3` repeats every case and shows how many gave the same result each time. A difference between two configurations that is smaller than the difference between two runs of one of them means nothing.
 - F0.5 weighs precision more than recall.
-- Reference sets miss real defects. Have a person look at the false positives before you trust the precision figure, and do not let the production judge grade itself.
+- Reference sets miss real defects. Have a person look at the false positives before you trust the precision figure, and do not let the production judge grade itself. `evaluate` warns when it would.
 
 ## Experiments
 

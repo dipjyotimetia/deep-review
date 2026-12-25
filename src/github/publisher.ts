@@ -15,7 +15,7 @@ export interface PublicationResult {
   unattached: ApprovedFinding[];
 }
 
-const MAX_ROUNDS = 2;
+const MAX_ATTEMPTS = 2;
 /** Time for a review that GitHub is still storing to show up in the listing. */
 const PAUSE_MS = 2000;
 
@@ -43,34 +43,57 @@ export async function publishFindings(
   pauseMs = PAUSE_MS,
 ): Promise<PublicationResult> {
   const alreadyThere: ApprovedFinding[] = [];
-  let sent: ApprovedFinding[] = [];
+  const posted: ApprovedFinding[] = [];
+  const unattached: ApprovedFinding[] = [];
   let missing = findings;
-  for (let round = 1; ; round++) {
-    if (missing.length === 0) return { posted: sent, alreadyThere, unattached: [] };
-    const known = knownFindings(await github.reviewComments(), bot);
-    const present = missing.filter((f) => isKnown(f, known));
-    // On the first round these are from earlier reviews. After a timeout they are our own.
-    if (round === 1) alreadyThere.push(...present);
-    else sent = [...sent, ...present];
-    missing = missing.filter((f) => !present.includes(f));
-    if (missing.length === 0) return { posted: sent, alreadyThere, unattached: [] };
-    if (round > MAX_ROUNDS) throw new GitHubError("GitHub did not confirm the review", "ambiguous", null);
-
+  /** Attempts in a row that GitHub did not answer and that turned out not to have arrived. */
+  let lost = 0;
+  let sent = false;
+  let reconcile = true;
+  let alone = false;
+  while (missing.length > 0) {
+    if (reconcile) {
+      const known = knownFindings(await github.reviewComments(), bot);
+      const present = missing.filter((f) => isKnown(f, known));
+      // At first these are from earlier reviews. After a timeout they are our own.
+      (sent ? posted : alreadyThere).push(...present);
+      if (present.length > 0) lost = 0;
+      missing = missing.filter((f) => !present.includes(f));
+      reconcile = false;
+      if (missing.length === 0) break;
+      if (lost >= MAX_ATTEMPTS) throw new GitHubError("GitHub did not confirm the review", "ambiguous", null);
+    }
+    const batch = alone ? missing.slice(0, 1) : missing;
+    sent = true;
     try {
       await github.createReview(
         snapshot.headSha,
-        `Deep Review: ${missing.length} verified finding${missing.length === 1 ? "" : "s"}.`,
-        missing.map((f) => ({ path: f.anchor.path, line: f.anchor.line, side: f.anchor.side, body: renderFinding(f, evidence, snapshot.headSha) })),
+        `Deep Review: ${batch.length} verified finding${batch.length === 1 ? "" : "s"}.`,
+        batch.map((f) => ({ path: f.anchor.path, line: f.anchor.line, side: f.anchor.side, body: renderFinding(f, evidence, snapshot.headSha) })),
       );
-      return { posted: [...sent, ...missing], alreadyThere, unattached: [] };
+      posted.push(...batch);
+      lost = 0;
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error;
-      // 422 refuses the whole review, for example because GitHub calculated the diff differently.
-      if (error.status === 422) return { posted: sent, alreadyThere, unattached: missing };
-      if (error.outcome === "rejected") throw error;
-      await Bun.sleep(pauseMs);
+      if (error.status === 422) {
+        // One position that GitHub calculates differently makes it refuse the whole review. Sent one by one,
+        // only the finding with that position is left without a comment.
+        if (batch.length > 1) {
+          alone = true;
+          continue;
+        }
+        unattached.push(...batch);
+      } else if (error.outcome === "rejected") throw error;
+      else {
+        lost++;
+        reconcile = true;
+        await Bun.sleep(pauseMs);
+        continue;
+      }
     }
+    missing = missing.filter((f) => !batch.includes(f));
   }
+  return { posted, alreadyThere, unattached };
 }
 
 /**

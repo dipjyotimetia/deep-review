@@ -22,6 +22,8 @@ export interface Reservation {
 
 interface Waiter {
   micros: number;
+  /** The least that is still of use. */
+  minimum: number;
   phase: Phase;
   resolve: (r: Reservation) => void;
   reject: (e: Error) => void;
@@ -52,13 +54,14 @@ export class BudgetController {
 
   /**
    * Waits for running requests to settle when the money is only tied up, and
-   * rejects as soon as the request could never fit.
+   * rejects as soon as the request could never fit. When a request would accept less, it gets what is left
+   * instead of nothing, so the caller has to look at the size of the reservation.
    */
-  reserve(micros: number, phase: Phase, signal?: AbortSignal): Promise<Reservation> {
-    if (!Number.isSafeInteger(micros) || micros < 0) throw new Error("A reservation must be whole micro-dollars");
+  reserve(micros: number, phase: Phase, signal?: AbortSignal, minimum = micros): Promise<Reservation> {
+    if (!Number.isSafeInteger(micros) || micros < 0 || !Number.isSafeInteger(minimum) || minimum < 0) throw new Error("A reservation must be whole micro-dollars");
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason as Error);
-      const waiter: Waiter = { micros, phase, resolve, reject };
+      const waiter: Waiter = { micros, minimum: Math.min(minimum, micros), phase, resolve, reject };
       signal?.addEventListener(
         "abort",
         () => {
@@ -132,6 +135,7 @@ export class BudgetController {
   private pump(): void {
     for (let i = 0; i < this.waiters.length; ) {
       const w = this.waiters[i]!;
+      w.micros = Math.max(w.minimum, Math.min(w.micros, this.left(w.phase)));
       const impossible = this.whyImpossible(w);
       if (impossible) {
         this.waiters.splice(i, 1);
@@ -152,6 +156,12 @@ export class BudgetController {
       if (w.phase === "discovery") this.reservedDiscovery += w.micros;
       w.resolve(reservation);
     }
+  }
+
+  /** What is not spent yet. Other reservations are left out, because most of their money comes back. */
+  private left(phase: Phase): number {
+    const all = this.limits.maxCostMicros - this.spent;
+    return phase === "discovery" ? Math.min(all, this.limits.discoveryCostMicros - this.spentDiscovery) : all;
   }
 
   private whyImpossible(w: Waiter): BudgetExhausted["limit"] | null {

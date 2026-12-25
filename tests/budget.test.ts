@@ -14,7 +14,11 @@ describe("budget", () => {
     const one = async () => {
       let r: Reservation;
       try {
-        r = await b.reserve(Math.floor(random() * 200), random() < 0.5 ? "discovery" : "judgement");
+        const wanted = Math.floor(random() * 200);
+        const least = random() < 0.5 ? wanted : Math.floor(wanted / 2);
+        r = await b.reserve(wanted, random() < 0.5 ? "discovery" : "judgement", undefined, least);
+        expect(r.micros).toBeGreaterThanOrEqual(least);
+        expect(r.micros).toBeLessThanOrEqual(wanted);
       } catch (e) {
         expect(e).toBeInstanceOf(BudgetExhausted);
         return;
@@ -39,7 +43,7 @@ describe("budget", () => {
     expect(await Promise.race([second.then(() => "granted"), Bun.sleep(5).then(() => "waiting")])).toBe("waiting");
     b.settle(first, 100);
     expect((await second).micros).toBe(500);
-    expect(b.reserve(901, "judgement")).rejects.toBeInstanceOf(BudgetExhausted);
+    await expect(b.reserve(901, "judgement")).rejects.toBeInstanceOf(BudgetExhausted);
   });
 
   test("a waiting request is refused once the money is really gone", async () => {
@@ -47,14 +51,24 @@ describe("budget", () => {
     const first = await b.reserve(900, "judgement");
     const second = b.reserve(500, "judgement");
     b.retain(first);
-    expect(second).rejects.toBeInstanceOf(BudgetExhausted);
+    await expect(second).rejects.toBeInstanceOf(BudgetExhausted);
     expect(b.state).toMatchObject({ spentMicros: 900, unreconciledMicros: 900 });
+  });
+
+  test("a request that accepts less gets what is left, after the running ones have settled", async () => {
+    const b = controller();
+    const first = await b.reserve(900, "judgement");
+    const second = b.reserve(500, "judgement", undefined, 250);
+    expect(await Promise.race([second.then(() => "granted"), Bun.sleep(5).then(() => "waiting")])).toBe("waiting");
+    b.settle(first, 700);
+    expect((await second).micros).toBe(300);
+    await expect(b.reserve(500, "judgement", undefined, 301)).rejects.toBeInstanceOf(BudgetExhausted);
   });
 
   test("discovery cannot spend what judging needs", async () => {
     const b = controller();
     b.settle(await b.reserve(600, "discovery"), 600);
-    expect(b.reserve(1, "discovery")).rejects.toThrow("discovery-cost");
+    await expect(b.reserve(1, "discovery")).rejects.toThrow("discovery-cost");
     expect((await b.reserve(400, "judgement")).micros).toBe(400);
   });
 
@@ -65,7 +79,7 @@ describe("budget", () => {
     expect(b.state.calls).toBe(1);
     b.cancel(first);
     b.cancel(await second);
-    expect(b.reserve(1, "judgement")).rejects.toThrow("calls");
+    await expect(b.reserve(1, "judgement")).rejects.toThrow("calls");
     expect([b.tryEscalate(), b.tryEscalate()]).toEqual([true, false]);
   });
 
@@ -75,7 +89,7 @@ describe("budget", () => {
     const abort = new AbortController();
     const second = b.reserve(500, "judgement", abort.signal);
     abort.abort(new Error("stop"));
-    expect(second).rejects.toThrow("stop");
+    await expect(second).rejects.toThrow("stop");
     b.cancel(first);
     expect(b.state.reservedMicros).toBe(0);
   });

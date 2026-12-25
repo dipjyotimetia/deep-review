@@ -68,7 +68,7 @@ describe("git reader", () => {
     const repo = await GitRepo.local(r.path);
     const head = await repo.resolve("HEAD");
     expect(await repo.grep(head, ["foo", "--open-files-in-pager=sh"])).toEqual([{ path: "a.ts", line: 1 }, { path: "a.ts", line: 3 }]);
-    expect(repo.resolve("--output=/tmp/x")).rejects.toThrow("Not a revision");
+    await expect(repo.resolve("--output=/tmp/x")).rejects.toThrow("Not a revision");
   });
 });
 
