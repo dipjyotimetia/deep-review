@@ -36,7 +36,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 ## Decisions
 
-**Bun and TypeScript.** Using the action installs nothing and runs no package scripts, because the bundle in `dist/` is part of every release. It is not on `main`, where it made each change megabytes larger and could differ from the source. The release workflow builds it from `main`, attests where it came from and tags a commit that adds it. So only release tags can be used as an action, and this repository's own review builds the bundle from `main` first.
+**Bun and TypeScript.** Using the action installs nothing and runs no package scripts, because the bundle in `dist/` is part of every release. It is not on `main`, where it made each change megabytes larger and could differ from the source. When `main` has a version without a tag, the release workflow builds it from `main`, attests where it came from and tags a commit that adds it. So only release tags can be used as an action, and this repository's own review builds the bundle from `main` first.
 
 **Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit. The cost is that very large repositories take longer to fetch.
 

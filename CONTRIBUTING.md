@@ -2,7 +2,7 @@
 
 - `bun install --ignore-scripts`, then `bun run check` for types, lint, formatting, tests and scripted evaluation. `bun run fmt` formats, and `bun run lint --fix` fixes what it can.
 - After changing `src/config/schema.ts` or `src/contracts.ts`, run `bun run schemas` and commit `schemas`. CI compares them.
-- `dist` is not committed. To release, raise `version` in `package.json` on `main` and run the Release workflow. It builds the bundle and adds it to the tag.
+- `dist` is not committed. To release, raise `version` in `package.json`. After the merge, the Release workflow builds the bundle, adds it to a new tag and publishes the release.
 - Keep the invariants in `docs/architecture.md`. A change to one needs a reason in that file.
 - Model access goes through `ModelGateway`. Do not call a provider directly.
 - Text from a model or a pull request goes through `src/security/text.ts` before it reaches a comment.
