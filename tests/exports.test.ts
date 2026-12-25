@@ -112,7 +112,7 @@ test("results of other linters become hypotheses on changed lines only", async (
   const bundles = new Map([
     [units[0]!.id, { unitId: units[0]!.id, change: [evidence], context: [], truncated: false }],
   ]);
-  const found = linterFindings(await readSarif([dir]), units, bundles);
+  const { found } = linterFindings(await readSarif([dir]), units, bundles);
   expect(found).toHaveLength(2);
   expect(found[0]).toMatchObject({
     origin: "linter/My-Tool/no-unsafe-b-",
@@ -124,4 +124,41 @@ test("results of other linters become hypotheses on changed lines only", async (
   await Bun.write(join(dir, "b.sarif"), "{}");
   await expect(readSarif([dir])).rejects.toThrow("could not be read");
   await rm(dir, { recursive: true });
+});
+
+test("the worst results of other tools are judged first, and what is left out is counted", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "deep-review-sarif-"));
+  const units = [unit({ path: "a.ts", newRanges: [{ start: 1, end: 200 }] })];
+  const lines = Array.from({ length: 200 }, (_, i) => `line${i + 1}();`);
+  const result = (ruleId: string, startLine: number) => ({
+    ruleId,
+    level: "note",
+    message: { text: `${ruleId} ${startLine}` },
+    locations: [{ physicalLocation: { artifactLocation: { uri: "a.ts" }, region: { startLine } } }],
+  });
+  const rules = [{ id: "injection", properties: { "security-severity": "9.8", tags: ["security"] } }];
+  const results = [...Array.from({ length: 30 }, (_, i) => result("minor", i + 1)), result("injection", 100)];
+  await Bun.write(
+    join(dir, "a.sarif"),
+    JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "T", rules } }, results }] }),
+  );
+  const evidence = {
+    id: "E-001",
+    kind: "change",
+    path: "a.ts",
+    revision: "head",
+    commitSha: "",
+    startLine: 1,
+    endLine: 200,
+    symbol: "",
+    contentHash: "",
+    content: lines.join("\n"),
+  } as const;
+  const bundles = new Map([
+    [units[0]!.id, { unitId: units[0]!.id, change: [evidence], context: [], truncated: false }],
+  ]);
+  const { found, left } = linterFindings(await readSarif([dir]), units, bundles);
+  expect(found[0]).toMatchObject({ severity: "critical", category: "security", anchorQuote: "line100();" });
+  expect(found).toHaveLength(20);
+  expect(left).toBe(11);
 });

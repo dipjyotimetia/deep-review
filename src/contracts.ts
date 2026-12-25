@@ -22,6 +22,10 @@ export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 export const SEVERITY_RANK: Record<Severity, number> = { critical: 3, high: 2, medium: 1, low: 0 };
 
+/** What a review may not lose without telling anybody. */
+export const isSerious = (f: { category: Category; severity: Severity }): boolean =>
+  f.severity === "critical" || (f.severity === "high" && f.category === "security");
+
 export type Revision = "base" | "head";
 export type Side = "LEFT" | "RIGHT";
 
@@ -252,6 +256,8 @@ export interface Candidate {
   evidenceIds: string[];
   symbols: string[];
   assumptions: string[];
+  /** Names in the finding that are nowhere in the repository. A check that is missing has such a name. */
+  unknownNames?: string[];
 }
 
 export interface VerifiedCandidate extends Candidate {
@@ -276,11 +282,14 @@ export interface ApprovedFinding extends JudgedFinding {
   finalSeverity: Severity;
   quality: number;
   fingerprint: string;
+  /** Why nobody confirmed it. It is published as a question for a person, and only when it is serious. */
+  doubt?: string;
 }
 
 export type ReviewStatus = "complete" | "partial" | "skipped" | "failed" | "stale";
 
-export type Outcome = "published" | "rejected" | "abstained" | "duplicate" | "suppressed" | "overflow";
+/** "asked" is a serious finding that the judges could not settle, published as a question. */
+export type Outcome = "published" | "asked" | "rejected" | "abstained" | "duplicate" | "suppressed" | "overflow";
 
 /** Audit record for one hypothesis. Contains no source code. */
 export interface FindingRecord {

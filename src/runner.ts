@@ -24,6 +24,7 @@ export type Input =
 interface Outputs {
   status: ReviewStatus;
   findings: number;
+  gate: "passed" | "failed";
   "cost-usd": string;
   "report-path": string;
   "sarif-path": string;

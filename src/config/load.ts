@@ -12,10 +12,10 @@ type Json = { [key: string]: unknown };
  */
 const PROFILE_OVERRIDES: Record<Profile, Json> = {
   economy: {
-    review: { "max-inline-comments": 5 },
+    review: { "max-inline-comments": 5, "strong-reader": "high-risk" },
     budget: { "max-cost-usd": 0.25, "timeout-seconds": 240, "max-model-calls": 80, "max-escalations": 0 },
     context: { "max-dependency-depth": 1, "max-tokens-per-unit": 6000 },
-    verification: { counterexamples: "off", "second-judge": "off" },
+    verification: { counterexamples: "off", "second-judge": "off", "second-look": false },
   },
   balanced: {},
   deep: {

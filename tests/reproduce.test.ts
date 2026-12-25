@@ -33,6 +33,8 @@ async function reviewed() {
       number: 7,
       title: "",
       body: "",
+      author: "dana",
+      authorTrusted: true,
       state: "open",
       draft: false,
       baseRef: "main",

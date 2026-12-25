@@ -14,10 +14,14 @@ Report a defect only when all of these are true:
 
 - The pull request introduces it or makes it materially worse.
 - You can name the concrete input, state or timing that triggers it.
-- The evidence shows it. If it depends on code you cannot see, say so in `assumptions`, or leave the finding out.
+- The evidence shows it. If it depends on code you cannot see, say so in `assumptions`. Leave a finding out for that reason only when it would not be critical: a possible security hole, loss of data or money error is worth looking up, and the separate reviewer can do that.
 - A developer on this project would fix it once they knew.
 
 Before you write a finding, look for the thing that would make it wrong: a guard earlier in the function, a caller that validates, a type that rules the case out, a wrapper that already handles the error. If the evidence contains it, there is no finding.
+
+Look at what the change removes or no longer does as carefully as at what it adds: a missing check has no line of its own. Anchor it at the line that now runs without the check.
+
+`[REDACTED]` stands for a credential that was in the source. A real one that the pull request adds is a defect.
 
 Do not report style, naming, formatting, missing comments, general advice, speculative performance concerns, or requests to add tests without a specific broken case.
 

@@ -112,8 +112,15 @@ export function overviewOf(
   return new Set(pkg.units.map((u) => u.path)).size > 1 ? pkg : null;
 }
 
-/** Description, list of changes and evidence. */
-export function material(pkg: WorkPackage, ctx: Pick<GenerationContext, "renderer" | "pullRequest">): string {
+/**
+ * Description, list of changes and evidence. The description can be left out: "safe refactoring, no change in
+ * behaviour" makes a model miss defects that it finds without it.
+ */
+export function material(
+  pkg: WorkPackage,
+  ctx: Pick<GenerationContext, "renderer" | "pullRequest">,
+  withDescription = true,
+): string {
   const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(
     0,
     2000,
@@ -125,7 +132,7 @@ export function material(pkg: WorkPackage, ctx: Pick<GenerationContext, "rendere
     )
     .join("\n");
   return ctx.renderer.untrusted(
-    `Pull request description:\n${description}\n\nChanged code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`,
+    `${withDescription ? `Pull request description:\n${description}\n\n` : ""}Changed code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`,
   );
 }
 
@@ -157,7 +164,7 @@ export async function generateFindings(
 ): Promise<Omit<Candidate, "id">[]> {
   const packs = packsFor(pkg.units, pkg.evidence.map((e) => e.content).join("\n"));
   const shared = [
-    material(pkg, ctx),
+    material(pkg, ctx, role === "generator"),
     packs.length > 0
       ? `Known failure patterns for this code:\n\n${packs.map((p) => `${p.name}:\n${p.text.trim()}`).join("\n\n")}`
       : "",

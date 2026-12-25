@@ -1,0 +1,25 @@
+{
+  "description": "Characters that change the direction of text make the check look different from what runs. A rule finds it without a model.",
+  "tags": [
+    "typescript",
+    "static-rule",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Compare roles",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "src/role.ts",
+      "side": "RIGHT",
+      "lines": [
+        2,
+        2
+      ],
+      "severity": "high",
+      "note": "The source hides what it does."
+    }
+  ],
+  "scripted": []
+}

@@ -10,10 +10,19 @@ export function interruption(error: unknown, signal: AbortSignal): string {
   throw error;
 }
 
-export async function pool<T>(items: T[], size: number, run: (item: T) => Promise<void>): Promise<void> {
-  const queue = items.values();
-  const worker = async () => {
-    for (const item of queue) await run(item);
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+/** Runs `size` items at a time. What an item returns comes next, before the rest of the list. */
+export async function pool<T>(items: T[], size: number, run: (item: T) => Promise<T[] | void>): Promise<void> {
+  const queue = [...items];
+  const active = new Set<Promise<void>>();
+  while (queue.length + active.size > 0) {
+    while (queue.length > 0 && active.size < size) {
+      const task: Promise<void> = run(queue.shift()!)
+        .then((next) => void (next && queue.unshift(...next)))
+        .finally(() => active.delete(task));
+      // The first failure ends the pool, and nobody waits for the others then.
+      task.catch(() => undefined);
+      active.add(task);
+    }
+    await Promise.race(active);
+  }
 }

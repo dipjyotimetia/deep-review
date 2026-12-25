@@ -4,18 +4,19 @@ import { languageOf } from "../analysis/languages.ts";
 import { extractSymbols } from "../analysis/symbols.ts";
 import { buildUnits } from "../analysis/units.ts";
 import type { Config } from "../config/schema.ts";
-import { RevalidationSchema, type Evidence, type LineRange, type Revision } from "../contracts.ts";
+import { RevalidationSchema, SEVERITY_RANK, type Evidence, type LineRange, type Revision } from "../contracts.ts";
 import { parseDiff, type FileDiff } from "../diff/parser.ts";
 import { EvidenceStore } from "../evidence/store.ts";
 import type { GitRepo } from "../git/repo.ts";
-import type { KnownFinding } from "../github/metadata.ts";
+import { serious, type KnownFinding } from "../github/metadata.ts";
 import type { Argument } from "../github/replies.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { roleSettings } from "../models/provider.ts";
 import { Retriever } from "../retrieval/retriever.ts";
 import { EvidenceRenderer, untrusted } from "../reviewers/prompt.ts";
+import { pool } from "./control.ts";
 
-const MAX_CHECKED = 10;
+const MAX_CHECKED = 15;
 const MAX_LINES = 200;
 const WINDOW = 25;
 const MAX_USES = 4;
@@ -65,8 +66,10 @@ interface Since {
  */
 export async function recheck(open: KnownFinding[], ctx: Context, out: Rechecks): Promise<void> {
   const history = new Map<string, Since | null>();
-  let asked = 0;
-  for (const finding of open) {
+  const questions: { finding: KnownFinding; evidence: Evidence[]; since: Since; argument: Argument | undefined }[] = [];
+  // When there are too many to ask about, those that matter least wait for the next review.
+  const rank = (f: KnownFinding) => (f.severity ? SEVERITY_RANK[f.severity] : SEVERITY_RANK.critical);
+  for (const finding of open.toSorted((a, b) => rank(b) - rank(a))) {
     const argument = ctx.arguments.get(finding.commentId);
     if (!finding.head || (finding.head === ctx.headSha && !argument)) continue;
     if (!history.has(finding.head)) history.set(finding.head, await whatChanged(finding.head, ctx));
@@ -74,17 +77,50 @@ export async function recheck(open: KnownFinding[], ctx: Context, out: Rechecks)
     if (!since) continue;
     const file = since.files.find((f) => f.oldPath === finding.path);
     // On the left side the path is from before the pull request, and the code it names is already gone.
-    if (file?.status === "deleted" && finding.side === "RIGHT") {
+    // For a serious finding, somebody has to look whether the code only moved.
+    if (file?.status === "deleted" && finding.side === "RIGHT" && !serious(finding)) {
       out.fixed.push({ finding, reason: "The file was removed." });
       continue;
     }
     const evidence = await relevantCode(finding, file, since, ctx, argument);
-    if (!evidence || asked >= MAX_CHECKED) continue;
-    asked++;
-    const { status, reason } = await ask(finding, evidence, since, ctx, argument);
-    if (status === "fixed") out.fixed.push({ finding, reason });
-    else if (argument) out.answers.push({ finding, argument, withdrawn: status === "withdrawn", reason });
+    if (evidence && questions.length < MAX_CHECKED) questions.push({ finding, evidence, since, argument });
   }
+  const answers: (Answered | undefined)[] = questions.map(() => undefined);
+  let failure: { error: unknown } | null = null;
+  await pool([...questions.entries()], ctx.config.budget["max-concurrency"], async ([i, q]) => {
+    try {
+      answers[i] = await decide(q.finding, q.evidence, q.since, ctx, q.argument);
+    } catch (error) {
+      failure ??= { error };
+    }
+  });
+  for (const [i, { finding, argument }] of questions.entries()) {
+    const answer = answers[i];
+    if (answer?.status === "fixed") out.fixed.push({ finding, reason: answer.reason });
+    else if (answer && argument)
+      out.answers.push({ finding, argument, withdrawn: answer.status === "withdrawn", reason: answer.reason });
+  }
+  // What was answered before counts. The caller reports that the rest was not.
+  if (failure) throw (failure as { error: unknown }).error;
+}
+
+type Answered = { status: "fixed" | "withdrawn" | "open"; reason: string };
+
+/**
+ * A closed comment is not looked at again, so one model's word is not enough to close a serious one. The second
+ * model has to come to the same answer by itself.
+ */
+async function decide(
+  finding: KnownFinding,
+  evidence: Evidence[],
+  since: Since,
+  ctx: Context,
+  argument: Argument | undefined,
+): Promise<Answered> {
+  const first = await ask(finding, evidence, since, ctx, argument, ctx.config.models.judge);
+  if (first.status === "open" || !serious(finding)) return first;
+  const second = await ask(finding, evidence, since, ctx, argument, ctx.config.models.escalation);
+  return second.status === first.status ? first : { status: "open", reason: second.reason };
 }
 
 async function whatChanged(then: string, { repo, headSha, config, excluded }: Context): Promise<Since | null> {
@@ -185,13 +221,14 @@ async function ask(
   f: KnownFinding,
   evidence: Evidence[],
   since: Since,
-  { gateway, config }: Context,
-  argument?: Argument,
-): Promise<{ status: "fixed" | "withdrawn" | "open"; reason: string }> {
+  { gateway }: Context,
+  argument: Argument | undefined,
+  model: Config["models"]["judge"],
+): Promise<Answered> {
   const reply = await gateway.call(
     {
       task: "revalidate",
-      ...roleSettings(config.models.judge),
+      ...roleSettings(model),
       system: revalidatePrompt,
       cacheSystem: false,
       user: untrusted(

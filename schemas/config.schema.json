@@ -33,7 +33,7 @@
           "type": "boolean"
         },
         "settle-seconds": {
-          "default": 30,
+          "default": 10,
           "type": "integer",
           "minimum": 0,
           "maximum": 600
@@ -57,6 +57,14 @@
         "resolve-fixed": {
           "default": true,
           "type": "boolean"
+        },
+        "strong-reader": {
+          "default": "all",
+          "type": "string",
+          "enum": [
+            "high-risk",
+            "all"
+          ]
         },
         "read-replies": {
           "default": true,
@@ -383,7 +391,7 @@
           "maximum": 500
         },
         "max-concurrency": {
-          "default": 4,
+          "default": 8,
           "type": "integer",
           "minimum": 1,
           "maximum": 16
@@ -482,6 +490,10 @@
         },
         "semantic-rerank": {
           "default": false,
+          "type": "boolean"
+        },
+        "second-look": {
+          "default": true,
           "type": "boolean"
         },
         "type-analysis": {
@@ -643,6 +655,12 @@
           "default": true,
           "type": "boolean"
         },
+        "max-unconfirmed": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
         "walkthrough": {
           "default": "auto",
           "type": "string",
@@ -651,6 +669,26 @@
             "auto",
             "always"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "gate": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "fail-on": {
+          "default": "critical",
+          "type": "string",
+          "enum": [
+            "off",
+            "critical",
+            "high"
+          ]
+        },
+        "require-complete": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "additionalProperties": false

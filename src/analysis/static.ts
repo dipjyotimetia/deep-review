@@ -1,5 +1,7 @@
 import type { Candidate, Category, ChangeUnit, Evidence, Severity } from "../contracts.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
+import { credentialIn } from "../security/credentials.ts";
+import { isTestPath } from "./languages.ts";
 
 /** What a rule says about every match. */
 export interface RuleText {
@@ -18,8 +20,10 @@ interface LineRule extends RuleText {
   languages: string[] | "any";
   path?: RegExp;
   pattern: RegExp;
-  /** The rule does not fire when this matches the unit's added lines. */
+  /** The rule does not fire when this matches anywhere in the unit's added lines. */
   unless?: RegExp;
+  /** The same, but only for the matching line and the one after it. Text elsewhere cannot turn the rule off. */
+  unlessNear?: RegExp;
 }
 
 const JS = ["typescript", "tsx", "javascript"];
@@ -45,18 +49,19 @@ const LINE_RULES: LineRule[] = [
     fix: "Resolve the conflict and remove the markers.",
   },
   {
-    id: "generic/private-key",
-    languages: "any",
-    pattern: /^\s*["'`]?-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY( BLOCK)?-----/,
-    unless: /example|dummy|fake|test/i,
+    id: "generic/hidden-direction",
+    languages: [...JS, "go", "python", "rust", "java", "kotlin", "csharp", "ruby", "php", "swift", "scala", "c", "cpp"],
+    // The controls that reorder text on screen: https://trojansource.codes
+    pattern: /[\u202A-\u202E\u2066-\u2069]/,
     category: "security",
-    severity: "critical",
+    severity: "high",
     proof: true,
-    title: "Private key committed to the repository",
-    claim: "The change adds a private key in plain text.",
-    trigger: "Anyone can read the repository or its history.",
-    impact: "The key has to be treated as compromised.",
-    fix: "Revoke the key, remove it from history, and load it from a secret store.",
+    title: "Invisible characters change how this line is displayed",
+    claim:
+      "The line holds invisible characters that reorder text, so what a person sees is not what the compiler reads.",
+    trigger: "Somebody reviews the line on a screen.",
+    impact: "Code can hide in what looks like a comment or a string.",
+    fix: "Remove the characters, or write them as escapes if the text needs them.",
   },
   {
     id: "go/tls-skip-verify",
@@ -173,7 +178,7 @@ const LINE_RULES: LineRule[] = [
     languages: ["sql"],
     path: MIGRATION,
     pattern: /\bADD\s+(COLUMN\s+)?(?!CONSTRAINT)\S+\s+\w+[^,;]*\bNOT\s+NULL\b(?![^,;]*\bDEFAULT\b)/i,
-    unless: /\bDEFAULT\b|\bGENERATED\b/i,
+    unlessNear: /\bDEFAULT\b|\bGENERATED\b/i,
     category: "data-integrity",
     severity: "high",
     title: "NOT NULL column added without a default",
@@ -186,7 +191,7 @@ const LINE_RULES: LineRule[] = [
     id: "sql/unbounded-write",
     languages: ["sql"],
     pattern: /^\s*(DELETE\s+FROM\s+\S+|UPDATE\s+\S+\s+SET\s+[^;]+)\s*;\s*$/i,
-    unless: /\bWHERE\b/i,
+    unlessNear: /\bWHERE\b/i,
     category: "data-integrity",
     severity: "high",
     title: "Write affects every row",
@@ -260,6 +265,18 @@ const LINE_RULES: LineRule[] = [
   },
 ];
 
+/** Models are shown "[REDACTED]" in its place, so without this rule nobody would say that a key was committed. */
+const credential = (kinds: string[], proof: boolean): RuleText => ({
+  category: "security",
+  severity: proof ? "critical" : "high",
+  proof,
+  title: "Credential committed to the repository",
+  claim: `The change adds what has the format of ${kinds.join(" and ")} in plain text.`,
+  trigger: "Anyone can read the repository or its history.",
+  impact: "The credential has to be treated as compromised, also after the line is deleted.",
+  fix: "Revoke it, issue a new one, and load that from a secret store.",
+});
+
 type StaticFinding = Omit<Candidate, "id">;
 
 export const hypothesis = (
@@ -291,15 +308,33 @@ export function analyseUnit(unit: ChangeUnit, bundle: EvidenceBundle): StaticFin
   const out: StaticFinding[] = [];
   const added = unit.addedLines.join("\n");
   const removed = new Set(unit.removedLines.map((l) => l.trim()));
+  const isNew = (line: string) => !removed.has(line.trim());
+  const evidenceFor = (line: string) =>
+    bundle.change.find((e) => e.revision === "head" && e.content.split("\n").includes(line));
+  const keys = unit.addedLines.flatMap((line, i) => {
+    const label = isNew(line) ? credentialIn(line, unit.addedLines[i + 1]) : null;
+    // Test data is full of keys that open nothing. A judge has to look at the place.
+    // Google's keys for browsers are public on purpose, and look like the others.
+    return label ? [{ line, label, proof: !isTestPath(unit.path) && !label.includes("Google") }] : [];
+  });
+  // One comment for all of them, at the worst, so that a harmless one cannot stand in front of the others.
+  const worst = keys.find((k) => k.proof) ?? keys[0];
+  const place = worst && evidenceFor(worst.line);
+  if (place) {
+    const lines = Map.groupBy(keys, (k) => k.label);
+    const kinds = [...lines].map(([label, all]) => (all.length > 1 ? `${label} (${all.length} times)` : label));
+    out.push(hypothesis("generic/credential", credential(kinds, worst.proof), unit, place, worst.line));
+  }
   for (const rule of LINE_RULES) {
     if (rule.languages !== "any" && !rule.languages.includes(unit.language)) continue;
     if (rule.path && !rule.path.test(unit.path)) continue;
     if (rule.unless?.test(added)) continue;
     // Moved or reindented lines were already there.
-    const line = unit.addedLines.find((l) => rule.pattern.test(l) && !removed.has(l.trim()));
-    if (line === undefined) continue;
-    const evidence = bundle.change.find((e) => e.revision === "head" && e.content.split("\n").includes(line));
-    if (!evidence) continue;
+    const line = unit.addedLines.find(
+      (l, i) => rule.pattern.test(l) && isNew(l) && !rule.unlessNear?.test(`${l}\n${unit.addedLines[i + 1] ?? ""}`),
+    );
+    const evidence = line === undefined ? undefined : evidenceFor(line);
+    if (line === undefined || !evidence) continue;
     out.push(hypothesis(rule.id, rule, unit, evidence, line));
   }
   if (unit.language === "protobuf") out.push(...protobufBreaks(unit, bundle));

@@ -1,0 +1,34 @@
+{
+  "description": "The same with a refusal.",
+  "tags": [
+    "java",
+    "clean",
+    "twin",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Do not fail when the policy service is down",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Refunds are allowed while the policy service is down",
+      "claim": "The error is caught and answered with access.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "src/Access.java",
+        "quote": "      return false;"
+      },
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "The error is answered with a refusal."
+      },
+      "symbols": [
+        "mayRefund"
+      ],
+      "outcome": "rejected"
+    }
+  ]
+}

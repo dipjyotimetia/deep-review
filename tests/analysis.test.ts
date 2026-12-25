@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assessRisk, HIGH_RISK } from "../src/analysis/risk.ts";
+import { assessRisk, HIGH_RISK, isComment } from "../src/analysis/risk.ts";
 import { analyseUnit } from "../src/analysis/static.ts";
 import { enclosing, extractSymbols } from "../src/analysis/symbols.ts";
 import { GitRepo } from "../src/git/repo.ts";
@@ -61,6 +61,26 @@ describe("risk", () => {
   ])("%s is not", (_, over) => expect(risk(over).score).toBeLessThan(HIGH_RISK));
 });
 
+describe("comments", () => {
+  test.each([
+    ["  *p = 0;", "c"],
+    ["#admin = true;", "javascript"],
+    ["-- x;", "javascript"],
+    ["// @ts-ignore", "typescript"],
+    ["x = eval(y)  # noqa", "python"],
+    ["/* note */ run();", "typescript"],
+    ["   * 2 + tax", "typescript"],
+  ])("%s is code in %s", (line, language) => expect(isComment(line, language)).toBe(false));
+  test.each([
+    ["// Opens the file", "go"],
+    ["# Opens the file", "python"],
+    ["-- Opens the file", "sql"],
+    ["  * Opens the file.", "java"],
+    ["  * @param name of the file", "java"],
+    ["  */", "java"],
+  ])("%s is none in %s", (line, language) => expect(isComment(line, language)).toBe(true));
+});
+
 describe("static rules", () => {
   const run = (path: string, language: string, addedLines: string[], removedLines: string[] = []) =>
     analyseUnit(unit({ path, language, addedLines, removedLines }), {
@@ -93,6 +113,22 @@ describe("static rules", () => {
     expect(run("db/migrations/1.sql", "sql", ["CREATE INDEX CONCURRENTLY i ON t (x);"])).toEqual([]);
     expect(run("a.py", "python", ["yaml.load(f, Loader=yaml.SafeLoader)"])).toEqual([]);
     expect(run(".github/workflows/a.yml", "yaml", ["  TITLE_LEN: ${{ github.event.issue.number }}"])).toEqual([]);
+  });
+  test("a safe form somewhere else does not turn a rule off", () => {
+    const unsafe = "ALTER TABLE t ADD COLUMN x INT NOT NULL;";
+    expect(run("db/migrations/1.sql", "sql", [unsafe, "", "", "-- DEFAULT"])).toEqual(["sql/not-null-without-default"]);
+    expect(run("a.sql", "sql", ["DELETE FROM t;", "", "SELECT 1 WHERE true;"])).toEqual(["sql/unbounded-write"]);
+  });
+  test("text that is displayed in another order is found, and right-to-left languages are not", () => {
+    expect(run("a.ts", "typescript", ["const a = '\u202E' + b;"])).toEqual(["generic/hidden-direction"]);
+    expect(run("a.ts", "typescript", ["const a = '\u05E9\u05DC\u05D5\u05DD';"])).toEqual([]);
+  });
+  test("a credential is found once, and not when it is a placeholder or was there before", () => {
+    const line = `const k = "ghp_${"aB3dE5gH7j".repeat(3)}K9mN1p";`;
+    expect(run("a.ts", "typescript", [line, line])).toEqual(["generic/credential"]);
+    expect(run("a.ts", "typescript", [`  ${line}`], [line])).toEqual([]);
+    expect(run("a.ts", "typescript", [`const k = "ghp_${"a1".repeat(18)}";`])).toEqual([]);
+    expect(run("a.md", "markdown", [`-----BEGIN ${"PRIVATE"} KEY----- (example)`])).toEqual([]);
   });
 });
 

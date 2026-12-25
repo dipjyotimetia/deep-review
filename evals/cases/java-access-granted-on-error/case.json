@@ -1,0 +1,42 @@
+{
+  "description": "An outage of the policy service gives everybody the right to refund.",
+  "tags": [
+    "java",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Do not fail when the policy service is down",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "src/Access.java",
+      "side": "RIGHT",
+      "lines": [
+        14,
+        14
+      ],
+      "severity": "critical",
+      "note": "Access is granted on an error."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Refunds are allowed while the policy service is down",
+      "claim": "The error is caught and answered with access.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "src/Access.java",
+        "quote": "      return true;"
+      },
+      "verdict": {
+        "verified_severity": "critical"
+      },
+      "symbols": [
+        "mayRefund"
+      ],
+      "outcome": "published"
+    }
+  ]
+}

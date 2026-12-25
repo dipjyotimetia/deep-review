@@ -4,8 +4,16 @@ import type { Telemetry } from "../telemetry/telemetry.ts";
 import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
 import { safeCode, safeInline } from "../security/text.ts";
 import { ARTIFACT_NAME } from "../walkthrough/render.ts";
-import { knownFindings, markDone, markHeard, previousSummary, type KnownFinding } from "./metadata.ts";
-import { GitHubError, type GitHubPort } from "./port.ts";
+import {
+  knownFindings,
+  markDone,
+  markHeard,
+  previousSummary,
+  serious,
+  type KnownFinding,
+  type PreviousSummary,
+} from "./metadata.ts";
+import { GitHubError, type GitHubPort, type PullRequest } from "./port.ts";
 import { renderFinding } from "./render.ts";
 import type { Decision } from "./replies.ts";
 
@@ -41,6 +49,12 @@ export async function isCurrent(github: GitHubPort, snapshot: ReviewSnapshot, ba
 /** What is a duplicate was decided before, with the code at hand. This only asks whether this very comment has arrived. */
 const isKnown = (f: ApprovedFinding, known: KnownFinding[]): boolean =>
   known.some((k) => k.fingerprint === f.fingerprint);
+
+function reviewTitle(batch: ApprovedFinding[]): string {
+  const count = (n: number, what: string) => (n > 0 ? [`${n} ${what} finding${n === 1 ? "" : "s"}`] : []);
+  const verified = batch.filter((f) => f.doubt === undefined).length;
+  return `Deep Review: ${[...count(verified, "verified"), ...count(batch.length - verified, "unconfirmed")].join(" and ")}.`;
+}
 
 /**
  * GitHub is the record of what was published. Before every attempt, including the one after a
@@ -80,7 +94,7 @@ export async function publishFindings(
     try {
       await github.createReview(
         snapshot.headSha,
-        `Deep Review: ${batch.length} verified finding${batch.length === 1 ? "" : "s"}.`,
+        reviewTitle(batch),
         batch.map((f) => ({
           path: f.anchor.path,
           line: f.anchor.line,
@@ -200,6 +214,40 @@ export async function publishWalkthrough(
     telemetry.log("warn", "the walkthrough was not published", { reason: error.message });
     return null;
   }
+}
+
+/**
+ * What still stands after this review. It is read from GitHub again instead of being worked out, because that is
+ * what people see: a finding that never arrived is missing here, and one that was closed is gone.
+ */
+export async function openFindings(github: GitHubPort, bot: string, pr: PullRequest): Promise<KnownFinding[]> {
+  const known = knownFindings(await github.reviewComments(), bot).filter((k) => !k.closed);
+  const settled = await settledByPeople(github, known, pr);
+  return known.filter((k) => !settled.has(k.commentId));
+}
+
+/**
+ * Comments whose thread a person resolved. GitHub also lets the author of a pull request do that, without any access
+ * to the repository. That must not be a way to get a serious finding out of the way.
+ */
+export async function settledByPeople(
+  github: GitHubPort,
+  known: KnownFinding[],
+  { author, authorTrusted }: Pick<PullRequest, "author" | "authorTrusted">,
+): Promise<Set<number>> {
+  if (known.length === 0) return new Set();
+  const grave = new Set(known.filter(serious).map((k) => k.commentId));
+  const threads = await github.reviewThreads().catch(() => []);
+  return new Set(
+    threads
+      .filter((t) => t.resolved && (authorTrusted || t.resolvedBy !== author || !grave.has(t.commentId)))
+      .map((t) => t.commentId),
+  );
+}
+
+/** Changes the summary that is there. It is only a note, so a review does not fail over it. */
+export async function annotateSummary(github: GitHubPort, summary: PreviousSummary, body: string): Promise<void> {
+  if (body !== summary.body) await github.updateIssueComment(summary.id, body).catch(ignoreRefusal);
 }
 
 /** One summary comment per pull request, updated in place. */

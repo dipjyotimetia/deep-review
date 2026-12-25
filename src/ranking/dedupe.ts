@@ -10,6 +10,8 @@ export interface Issue {
   symbol: string;
   category: Category;
   text: string;
+  /** Only for credentials: which line it is about. Two keys next to each other are described in the same words. */
+  exact?: string | undefined;
 }
 
 const NOISE = new Set(
@@ -31,6 +33,7 @@ export function similarity(a: string, b: string): number {
 
 /** Whether two findings describe one root cause. */
 export function sameIssue(a: Issue, b: Issue): boolean {
+  if (a.exact && b.exact) return a.exact === b.exact;
   const alike = similarity(a.text, b.text);
   if (a.path !== b.path) return a.category === b.category && alike >= 0.6;
   const distance = a.side === b.side ? Math.abs(a.line - b.line) : Number.POSITIVE_INFINITY;

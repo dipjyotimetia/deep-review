@@ -41,6 +41,8 @@ export class GitHubClient implements GitHubPort {
       number: data.number,
       title: data.title,
       body: data.body ?? "",
+      author: data.user?.login ?? "",
+      authorTrusted: INSIDERS.has(data.author_association ?? ""),
       state: data.state,
       draft: data.draft ?? false,
       baseRef: data.base.ref,
@@ -147,7 +149,7 @@ export class GitHubClient implements GitHubPort {
       const { nodes, pageInfo } = page.repository.pullRequest.reviewThreads;
       for (const t of nodes) {
         const commentId = t.comments.nodes[0]?.databaseId;
-        if (commentId) out.push({ id: t.id, commentId, resolved: t.isResolved });
+        if (commentId) out.push({ id: t.id, commentId, resolved: t.isResolved, resolvedBy: t.resolvedBy?.login });
       }
       if (!pageInfo.hasNextPage) return out;
       after = pageInfo.endCursor;
@@ -248,7 +250,12 @@ interface ThreadsPage {
   repository: {
     pullRequest: {
       reviewThreads: {
-        nodes: { id: string; isResolved: boolean; comments: { nodes: { databaseId: number | null }[] } }[];
+        nodes: {
+          id: string;
+          isResolved: boolean;
+          resolvedBy: { login: string } | null;
+          comments: { nodes: { databaseId: number | null }[] };
+        }[];
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
       };
     };
@@ -259,7 +266,7 @@ const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: S
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       reviewThreads(first: 100, after: $after) {
-        nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
+        nodes { id isResolved resolvedBy { login } comments(first: 1) { nodes { databaseId } } }
         pageInfo { hasNextPage endCursor }
       }
     }

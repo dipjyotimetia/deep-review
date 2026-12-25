@@ -3,7 +3,7 @@ import { rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ScriptedProvider, type ScriptedFinding } from "../src/evals/scripted.ts";
 import { parseConfig } from "../src/config/load.ts";
-import { loadCases, runCase, stability } from "../src/evals/harness.ts";
+import { loadCases, runCase, stability, summarise } from "../src/evals/harness.ts";
 import { RevalidationSchema, VerdictSchema } from "../src/contracts.ts";
 import { ProviderError, type ModelProvider } from "../src/models/provider.ts";
 import { GitRepo } from "../src/git/repo.ts";
@@ -508,7 +508,7 @@ describe("judges", () => {
     expect(Object.keys(RevalidationSchema.shape).at(-1)).toBe("status");
   });
 
-  test("a critical finding needs a second opinion, and disagreement means silence", async () => {
+  test("a critical finding needs a second opinion, and disagreement is not published as a fact", async () => {
     const critical: ScriptedFinding = {
       ...BUG,
       severity: "critical",
@@ -518,8 +518,9 @@ describe("judges", () => {
     const { github, provider, run } = await setup({ "src/total.ts": HEAD }, {}, [critical]);
     const { report } = await run();
     expect(provider.requests.map((r) => r.task)).toContain("second-judge");
-    expect(report.records[0]).toMatchObject({ outcome: "abstained", gate: "second-judge" });
-    expect(github.inline).toHaveLength(0);
+    expect(report.records[0]).toMatchObject({ outcome: "asked", gate: "unconfirmed" });
+    expect(report.findings).toMatchObject({ published: 0, unconfirmed: 1 });
+    expect(github.inline[0]!.body).toStartWith("**Unconfirmed, critical:");
   });
   test.each([
     [0.15, "claude-sonnet-5-6"],
@@ -645,7 +646,7 @@ describe("carrying on", () => {
   test("what the judge turned down is not judged again while the code stays the same", async () => {
     const s = await setup({ "src/total.ts": HEAD }, {}, [REJECTED]);
     const { report } = await rebased(s, { "other.txt": "x\n" });
-    expect(s.provider.requests.map((r) => r.task)).toEqual(["generate"]);
+    expect(s.provider.requests.map((r) => r.task)).toEqual(["generate", "direct-review"]);
     expect(report.records).toMatchObject([{ outcome: "rejected", gate: "rejected-before" }]);
     expect(previousSummary(s.github.comments, BOT)!.state.rejected).toHaveLength(1);
   });
@@ -880,10 +881,28 @@ describe("measuring", () => {
       );
     const [good, bad] = [await go("accept"), await go("reject")];
     expect(good.judge).toMatchObject({ rightAccepts: 1, wrongRejects: 0 });
-    expect(bad.judge).toMatchObject({ rightAccepts: 0, wrongRejects: 1 });
+    // Both models propose it, and it is turned down each time.
+    expect(bad.judge).toMatchObject({ rightAccepts: 0, wrongRejects: 2 });
     expect(stability([[good], [good]])).toBe(1);
     expect(stability([[good], [bad]])).toBe(0);
     expect(stability([[good]])).toBeNull();
+  });
+  test("a missed defect says where it was lost, and a question counts as seen", async () => {
+    const all = await loadCases(join(import.meta.dir, "../evals/cases"));
+    const go = async (id: string, change: (f: ScriptedFinding) => ScriptedFinding[]) => {
+      const c = all.find((x) => x.id === id)!;
+      const provider = new ScriptedProvider(c.scripted.flatMap(change));
+      return runCase(c, "full", provider, parseConfig(null), new AbortController().signal);
+    };
+    const silent = await go("go-path-traversal", () => []);
+    const refused = await go("go-path-traversal", (f) => [{ ...f, verdict: { verdict: "reject" } }]);
+    const asked = await go("ts-owner-not-checked-on-delete", (f) => [f]);
+    expect([silent, refused, asked].map((r) => r.missed[0]!.lostAt)).toEqual(["not proposed", "judge", "asked"]);
+    expect(summarise([silent, refused, asked])).toMatchObject({
+      highSeverityRecall: 0,
+      highSeveritySurfaced: 1 / 3,
+      lostAt: { "not proposed": 1, judge: 1 },
+    });
   });
 });
 
@@ -901,7 +920,9 @@ describe("evaluation cases", () => {
       );
       expect(r).toMatchObject({
         falsePositives: 0,
-        missed: [],
+        idleQuestions: 0,
+        // Only the case that is about a disagreement ends in a question instead of a comment.
+        missed: c.tags.includes("question") ? [{ lostAt: "asked" }] : [],
         invalidReferences: 0,
         wrongAnswers: 0,
         withoutEvidence: 0,
@@ -910,7 +931,7 @@ describe("evaluation cases", () => {
         overruns: 0,
         status: "complete",
       });
-      expect(r.published).toHaveLength(c.defects.length);
+      expect(r.published).toHaveLength(c.defects.length - r.missed.length);
       // They run at the same time and each starts a type checker, so a small machine needs a while.
     },
     30_000,

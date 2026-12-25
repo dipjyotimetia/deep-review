@@ -3,16 +3,18 @@ import { analyseTypes } from "../analysis/typed.ts";
 import { BudgetController, BudgetExhausted } from "../budget/controller.ts";
 import { PriceTable } from "../budget/pricing.ts";
 import type { Config } from "../config/schema.ts";
-import type {
-  ApprovedFinding,
-  Candidate,
-  ChangeUnit,
-  FindingRecord,
-  JudgedFinding,
-  Outcome,
-  ReviewSnapshot,
-  ReviewStatus,
-  VerifiedCandidate,
+import {
+  isSerious,
+  SEVERITY_RANK,
+  type ApprovedFinding,
+  type Candidate,
+  type ChangeUnit,
+  type FindingRecord,
+  type JudgedFinding,
+  type Outcome,
+  type ReviewSnapshot,
+  type ReviewStatus,
+  type VerifiedCandidate,
 } from "../contracts.ts";
 import { anchorIsValid } from "../diff/anchor.ts";
 import { parseDiff, type FileDiff } from "../diff/parser.ts";
@@ -23,14 +25,14 @@ import { batches } from "../judge/batches.ts";
 import { adjudicate, provenFinding, type JudgeCase, type JudgeContext } from "../judge/judge.ts";
 import { ModelGateway, ModelUnavailable } from "../models/gateway.ts";
 import type { ModelProvider } from "../models/provider.ts";
-import { applyLimits, applyPolicy, byImportance, fingerprintOf } from "../policy/publication.ts";
-import { cluster, nextFingerprint, sameIssue, sameSpot, type Issue } from "../ranking/dedupe.ts";
+import { applyLimits, applyPolicy, asQuestion, byImportance, exactly, fingerprintOf } from "../policy/publication.ts";
+import { cluster, nextFingerprint, sameIssue, sameSpot, similarity, type Issue } from "../ranking/dedupe.ts";
 import { semanticRerank } from "../ranking/rerank.ts";
 import { linterFindings, type LinterResult } from "../report/sarif-import.ts";
 import type { KnownFinding } from "../github/metadata.ts";
 import type { Argument } from "../github/replies.ts";
 import { interruption, pool } from "./control.ts";
-import { classify, eligibleFiles, excludes, type Coverage } from "./coverage.ts";
+import { classify, eligibleFiles, excludes, onlyProse, type Coverage } from "./coverage.ts";
 import { discover } from "./discovery.ts";
 import { rejectedText, wasRejected, type Progress, type Rejected, type Resume } from "./progress.ts";
 import { recheck, type Answer, type FixedFinding, type Rechecks } from "./revalidate.ts";
@@ -97,6 +99,8 @@ export interface PipelineResult {
   statusReasons: string[];
   publish: ApprovedFinding[];
   overflow: ApprovedFinding[];
+  /** Serious findings that the judges could not settle, for a person to decide. */
+  questions: ApprovedFinding[];
   fixed: FixedFinding[];
   /** What the replies came to. */
   answers: Answer[];
@@ -153,7 +157,9 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     filesReviewed: 0,
     unitsEligible: 0,
     unitsReviewed: 0,
+    unitsReadTwice: 0,
     unitsUnchangedSinceLastReview: 0,
+    linterResultsLeft: 0,
     skipped: [],
   };
   const files = await eligibleFiles(allFiles, input, coverage, partial);
@@ -176,7 +182,11 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     await pool(units, 8, async (unit) => {
       if (signal.aborted) return;
       const bundle = await retriever.retrieve(unit, features.context);
-      if (bundle.truncated) {
+      if (bundle.change.length === 0) {
+        // Nothing can be shown to a model, so nobody will have read it.
+        partial.add("some changes could not be read");
+        unfinished.add(unit.id);
+      } else if (bundle.truncated) {
         partial.add("some changes were too long to show in full");
         unfinished.add(unit.id);
       }
@@ -194,7 +204,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   const collect = (found: Omit<Candidate, "id">[]) => {
     for (const f of found) candidates.push({ ...f, id: `F-${String(candidates.length + 1).padStart(3, "0")}` });
   };
-  if (features.verification) {
+  const fromRules = async () => {
+    if (!features.verification) return;
     await telemetry.span("static.analyse", async () => {
       for (const unit of units) {
         const bundle = bundles.get(unit.id);
@@ -202,20 +213,46 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
       }
       if (config.verification["type-analysis"])
         collect(await analyseTypes(units, bundles, repo, snapshot.headSha, telemetry, signal));
-      collect(linterFindings(input.linters ?? [], units, bundles));
+      const linters = linterFindings(input.linters ?? [], units, bundles);
+      collect(linters.found);
+      coverage.linterResultsLeft = linters.left;
     });
-  }
-  const discovery = await telemetry.span("llm.generate", () =>
-    discover({ input, features, units, bundles, shown, gateway, renderer, partial, collect }),
-  );
+  };
+  const fromModels: Omit<Candidate, "id">[] = [];
+  // The compiler and the models do not need each other. Findings are numbered in a fixed order all the same.
+  const [discovery] = await Promise.all([
+    telemetry.span("llm.generate", () =>
+      discover({
+        input,
+        features,
+        units,
+        bundles,
+        shown,
+        gateway,
+        renderer,
+        partial,
+        collect: (found) => fromModels.push(...found),
+      }),
+    ),
+    fromRules(),
+  ]);
+  collect(fromModels);
   // Nobody has seen all of a unit that was cut off.
   for (const id of unfinished) discovery.reviewed.delete(id);
   for (const id of discovery.unfinished) unfinished.add(id);
   for (const u of units) if (!discovery.reviewed.has(u.id)) unfinished.add(u.id);
   coverage.unitsReviewed = discovery.reviewed.size;
+  coverage.unitsReadTwice = discovery.readTwice.size;
   const eligibleByPath = Map.groupBy(units, (u) => u.path);
-  coverage.filesReviewed = files.filter((f) =>
-    (eligibleByPath.get(f.newPath) ?? []).every((u) => discovery.reviewed.has(u.id)),
+  for (const [path, own] of Map.groupBy([...units, ...carried], (u) => u.path)) {
+    // A file counts as read when somebody read it, not when there was nothing to ask about it.
+    if (!own.every((u) => u.categories.length === 0)) continue;
+    coverage.filesEligible--;
+    coverage.skipped.push({ path, ...onlyProse(path, config.rules) });
+  }
+  const prose = new Set(coverage.skipped.map((s) => s.path));
+  coverage.filesReviewed = files.filter(
+    (f) => !prose.has(f.newPath) && (eligibleByPath.get(f.newPath) ?? []).every((u) => discovery.reviewed.has(u.id)),
   ).length;
   telemetry.count("review_findings_discovered_total", candidates.length);
 
@@ -226,7 +263,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     reason: string,
   ) => {
     records.push(toRecord(c, outcome, gate, reason, store));
-    if (outcome !== "published" && outcome !== "overflow")
+    if (outcome !== "published" && outcome !== "asked" && outcome !== "overflow")
       telemetry.log("debug", "finding dropped", { id: c.id, outcome, gate });
   };
 
@@ -259,14 +296,13 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   // Only as long as nothing that the unit uses has changed. After that, the old answer may be wrong.
   const rejected: Rejected[] = (input.resume?.rejected ?? []).filter((r) => untouched.has(r.unit));
   const fresh = verified.filter((v) => {
-    // A static rule says the same thing every time, so its fingerprint is enough.
-    if (known.some((k) => sameIssue(k, issueOf(v)) || (v.origin !== "llm" && k.fingerprint === fingerprintOf(v)))) {
+    if (known.some((k) => covers(k, v))) {
       record(v, "duplicate", "already-reported", "an earlier review already commented on this");
       return false;
     }
     if (
       !v.deterministicProof &&
-      wasRejected(rejected, unitsById.get(v.unitId)!.key, fingerprintOf(v), rejectedText(v))
+      wasRejected(rejected, unitsById.get(v.unitId)!.key, fingerprintOf(v), rejectedText(v), isSerious(v))
     ) {
       record(
         v,
@@ -298,12 +334,24 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   /** What is known about the place, in words too different to be sure that it is the same defect. */
   const related = (c: VerifiedCandidate): JudgeCase["related"] => [
     ...known
-      .filter((k) => sameSpot(k, issueOf(c)) || k.fingerprint === fingerprintOf(c))
-      .map((k) => ({ id: `K-${k.commentId}`, text: k.text.slice(0, 600) })),
+      .filter((k) => sameSpot(k, issueOf(c)) || k.fingerprint === fingerprintOf(c) || sameIssue(k, issueOf(c)))
+      // Somebody has decided about a closed one, however bad it was.
+      .map((k) => ({
+        id: `K-${k.commentId}`,
+        text: k.text.slice(0, 600),
+        severity: k.closed || k.resolved ? undefined : k.severity,
+      })),
     ...accepted
       .filter((a) => a.deterministicProof && sameSpot(issueOf(a), issueOf(c)))
-      .map((a) => ({ id: a.id, text: `${a.title}. ${a.claim}` })),
+      .map((a) => ({ id: a.id, text: `${a.title}. ${a.claim}`, severity: a.severity })),
   ];
+  const doubtful: ApprovedFinding[] = [];
+  /** True when a person gets to decide. The finding is recorded then, once its comment is certain. */
+  const ask = (f: JudgedFinding, doubt: string): boolean => {
+    const question = asQuestion(f, doubt);
+    if (question) doubtful.push(question);
+    return question !== null;
+  };
   await telemetry.span("llm.judge", async () => {
     const judging: JudgeContext = {
       gateway,
@@ -345,7 +393,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
             record(c, "duplicate", result.gate, result.reason);
             settle(result.reason);
           } else {
-            if (result.gate === "second-judge") telemetry.count("review_judge_disagreements_total");
+            if (result.gate === "second-judge" || result.gate === "second-look")
+              telemetry.count("review_judge_disagreements_total");
             if (result.gate === "second-judge" && result.finding?.judgements === 1) {
               partial.add("some critical findings could not get a required second opinion");
               unfinished.add(c.unitId);
@@ -354,8 +403,14 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
               partial.add("some findings could not be judged: the judge left them out");
               unfinished.add(c.unitId);
             }
-            if (result.outcome === "rejected")
+            if (result.onceOnly) telemetry.count("review_serious_findings_judged_once_total");
+            // What is remembered is not looked at again, so one judge's word is not enough for something serious.
+            else if (result.outcome === "rejected")
               rejected.push({ unit: unitsById.get(c.unitId)!.key, fp: fingerprintOf(c), text: rejectedText(c) });
+            if (result.unsettled && ask(result.unsettled, result.reason)) {
+              settle("describes the same root cause as another finding");
+              continue;
+            }
             record(result.finding ?? c, result.outcome, result.gate, result.reason);
             if (others.length === 0) continue;
             if (turn === 0) next.push(groupOf.get(c.id)!);
@@ -397,8 +452,11 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   await telemetry.span("policy.evaluate", async () => {
     for (const f of accepted) {
       const result = applyPolicy(f, config);
-      if (!result.ok) record({ ...f, quality: result.quality }, "suppressed", result.gate, result.reason);
-      else if (features.verification && !anchorIsValid(f.anchor, filesByPath.get(f.anchor.path)))
+      if (!result.ok) {
+        // The judge believed it, and only a limit or an open assumption stands in the way.
+        if (f.verdict.verdict === "accept" && f.judgements > 0 && ask(f, result.reason)) continue;
+        record({ ...f, quality: result.quality }, "suppressed", result.gate, result.reason);
+      } else if (features.verification && !anchorIsValid(f.anchor, filesByPath.get(f.anchor.path)))
         record(f, "suppressed", "anchor", "the position is outside the diff");
       else if (features.verification && !result.finding.verdict.supporting_evidence_ids.some((id) => store.get(id)))
         record(f, "suppressed", "evidence", "there is no evidence to show");
@@ -429,6 +487,21 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     }
   });
   const { publish, overflow } = applyLimits(approved, config);
+  const questions: ApprovedFinding[] = [];
+  for (const [f, ...rest] of cluster(doubtful.sort(byImportance), issueOf)) {
+    const twin = approved.some((a) => sameIssue(issueOf(a), issueOf(f!)));
+    if (twin || !anchorIsValid(f!.anchor, filesByPath.get(f!.anchor.path))) {
+      record(f!, twin ? "duplicate" : "suppressed", twin ? "final" : "anchor", f!.doubt!);
+      continue;
+    }
+    for (const d of rest) record(d, "duplicate", "final", "describes the same root cause as another finding");
+    let { fingerprint } = f!;
+    while (taken.has(fingerprint)) fingerprint = nextFingerprint(fingerprint, f!.claim);
+    taken.add(fingerprint);
+    const question = { ...f!, fingerprint };
+    if (questions.length < config.publication["max-unconfirmed"]) questions.push(question);
+    else overflow.push(question);
+  }
 
   const tests: Plan["tests"] = [];
   if (config.reproduction.enabled) {
@@ -444,9 +517,10 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     }
   }
   for (const f of publish) record(f, "published", "", f.verdict.decision_reason);
+  for (const f of questions) record(f, "asked", "unconfirmed", f.doubt!);
   for (const f of overflow) record(f, "overflow", "limit", "over the comment limit");
 
-  for (const outcome of ["rejected", "abstained", "duplicate", "published"] as const) {
+  for (const outcome of ["rejected", "abstained", "duplicate", "published", "asked"] as const) {
     const name = outcome === "duplicate" ? "review_duplicate_findings_total" : `review_findings_${outcome}_total`;
     telemetry.count(name, records.filter((r) => r.outcome === outcome).length);
   }
@@ -494,6 +568,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     statusReasons: [...partial],
     publish,
     overflow,
+    questions,
     ...rechecks,
     tests,
     explain,
@@ -520,7 +595,27 @@ export const issueOf = (f: VerifiedCandidate): Issue => ({
   symbol: f.symbol,
   category: f.category,
   text: `${f.title} ${f.claim} ${f.rootCause}`,
+  ...exactly(f),
 });
+
+/** Everything that passed every gate, with or without a comment of its own. Questions are not part of it. */
+export const verifiedOf = ({ publish, overflow }: Pick<PipelineResult, "publish" | "overflow">): ApprovedFinding[] =>
+  [...publish, ...overflow].filter((f) => f.doubt === undefined);
+
+/**
+ * Whether an existing comment already says what this finding says. A comment that somebody closed, or a milder one,
+ * must not swallow something serious because it is about the same lines. In that case the judge compares the two.
+ */
+function covers(k: KnownFinding, v: VerifiedCandidate): boolean {
+  // A static rule says the same thing every time. When it says more than before, a closed comment does not cover that.
+  if (v.origin !== "llm" && k.fingerprint === fingerprintOf(v))
+    return !(k.closed || k.resolved) || !isSerious(v) || k.text === issueOf(v).text;
+  if (!sameIssue(k, issueOf(v))) return false;
+  const milder = k.severity !== undefined && SEVERITY_RANK[k.severity] < SEVERITY_RANK[v.severity];
+  if (!isSerious(v) || !(milder || k.closed || k.resolved)) return true;
+  return v.origin === "llm" && similarity(k.text, issueOf(v).text) >= SAME_WORDS;
+}
+const SAME_WORDS = 0.5;
 
 /** Only for ablation runs: keeps a finding that failed verification so that its cost in precision can be measured. */
 function unverified(c: Candidate, units: Map<string, ChangeUnit>): VerifiedCandidate {

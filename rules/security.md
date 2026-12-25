@@ -1,0 +1,9 @@
+- A check that is missing: a handler, job or query that no longer verifies who the caller is, or whether this record, tenant or file is theirs. Compare with how neighbouring code does it, and name what is absent.
+- An identifier, role, price or owner taken from the request where the server already knows the right value.
+- Input that reaches SQL, a shell, a template, a regular expression, a deserialiser or `eval` as text instead of as a parameter.
+- A path or archive entry from outside that is joined to a directory without checking that the result stays inside it.
+- A URL from outside that the server fetches or redirects to, without a list of allowed hosts. A check of the text is not enough when the host can redirect or resolve to an internal address.
+- Secrets, tokens or personal data in logs, error replies, URLs or client code. `[REDACTED]` marks where a credential was.
+- Signatures, tokens or passwords that are compared with `==`, decoded without being verified, or hashed with a fast hash. Random values for security that come from a predictable generator.
+- An error, timeout or default that ends in access being granted.
+- A check and the use of what was checked with a gap between them in which it can change.

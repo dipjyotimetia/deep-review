@@ -39,8 +39,8 @@ export const rejectedText = (f: Pick<VerifiedCandidate, "title" | "claim">): str
   redactSecrets(`${f.title} ${f.claim}`).slice(0, MAX_TEXT);
 
 /** A model often repeats itself. The same words about the same unchanged code get the same answer, for free. */
-export const wasRejected = (rejected: Rejected[], unit: string, fp: string, text: string): boolean =>
-  rejected.some((r) => r.unit === unit && similarity(r.text, text) >= (r.fp === fp ? 0.3 : 0.6));
+export const wasRejected = (rejected: Rejected[], unit: string, fp: string, text: string, serious = false): boolean =>
+  rejected.some((r) => r.unit === unit && similarity(r.text, text) >= (r.fp === fp && !serious ? 0.3 : 0.6));
 
 /** The part of the summary's hidden state that later reviews continue from. */
 export function toState(p: Progress, unposted: ApprovedFinding[]): { done?: string; rejected?: Rejected[] } {

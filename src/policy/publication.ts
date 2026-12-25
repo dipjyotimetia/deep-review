@@ -1,5 +1,11 @@
 import type { Config } from "../config/schema.ts";
-import { SEVERITY_RANK, type ApprovedFinding, type JudgedFinding, type VerifiedCandidate } from "../contracts.ts";
+import {
+  isSerious,
+  SEVERITY_RANK,
+  type ApprovedFinding,
+  type JudgedFinding,
+  type VerifiedCandidate,
+} from "../contracts.ts";
 import { fingerprint } from "../ranking/dedupe.ts";
 import { qualityScore } from "../ranking/rank.ts";
 
@@ -58,6 +64,34 @@ export function applyPolicy(f: JudgedFinding, config: Config): PolicyResult {
       quality,
       fingerprint: fingerprintOf(f),
     },
+  };
+}
+
+/** See `Issue.exact`. */
+export const exactly = (f: ApprovedFinding | VerifiedCandidate): { exact?: string } =>
+  f.origin === "generic/credential" ? { exact: fingerprintOf(f) } : {};
+
+/**
+ * Turns a finding that failed a gate into a question for a person, when it is serious and the gate only expressed
+ * doubt. Null when the change did not cause it, or when it is not worth an interruption.
+ */
+export function asQuestion(f: JudgedFinding, doubt: string): ApprovedFinding | null {
+  const { verdict, verified_severity } = f.verdict;
+  // Whoever could not tell whether it is true cannot tell either that it is harmless.
+  const severity =
+    verdict === "accept" || SEVERITY_RANK[verified_severity] >= SEVERITY_RANK[f.severity]
+      ? verified_severity
+      : f.severity;
+  if (!isSerious({ category: f.category, severity })) return null;
+  if (verdict !== "reject" && f.verdict.present_in_base === "unchanged") return null;
+  const shown = f.verdict.supporting_evidence_ids;
+  return {
+    ...f,
+    verdict: { ...f.verdict, supporting_evidence_ids: shown.length > 0 ? shown : f.evidenceIds },
+    finalSeverity: severity,
+    quality: qualityScore(f),
+    fingerprint: fingerprintOf(f),
+    doubt,
   };
 }
 

@@ -4,4 +4,4 @@ import { version } from "../package.json";
 export const ENGINE_VERSION: string = version;
 
 /** Bump when gates, scoring or prompts change in a way that can alter which findings publish. */
-export const POLICY_VERSION = "1";
+export const POLICY_VERSION = "2";

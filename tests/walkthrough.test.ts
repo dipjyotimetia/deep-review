@@ -179,7 +179,8 @@ describe("publishing it", () => {
       throw new Error("a bug");
     };
     expect((await run()).report.status).toBe("complete");
-    expect(summaries).toBe(0);
+    // The verdict does not wait for the explanation either.
+    expect(summaries).toBe(1);
     expect(github.comments).toHaveLength(1);
   });
 
