@@ -22,7 +22,7 @@ interface LineRule extends RuleText {
   pattern: RegExp;
   /** The rule does not fire when this matches anywhere in the unit's added lines. */
   unless?: RegExp;
-  /** The same, but only for the matching line and the one after it. Text elsewhere cannot turn the rule off. */
+  /** The same, but only for the matching line and, when the statement goes on there, the next. Text elsewhere cannot turn the rule off. */
   unlessNear?: RegExp;
 }
 
@@ -304,6 +304,8 @@ export const hypothesis = (
   assumptions: [],
 });
 
+const statement = (line: string, next = ""): string => (/;\s*$/.test(line) ? line : `${line}\n${next}`);
+
 export function analyseUnit(unit: ChangeUnit, bundle: EvidenceBundle): StaticFinding[] {
   const out: StaticFinding[] = [];
   const added = unit.addedLines.join("\n");
@@ -331,7 +333,7 @@ export function analyseUnit(unit: ChangeUnit, bundle: EvidenceBundle): StaticFin
     if (rule.unless?.test(added)) continue;
     // Moved or reindented lines were already there.
     const line = unit.addedLines.find(
-      (l, i) => rule.pattern.test(l) && isNew(l) && !rule.unlessNear?.test(`${l}\n${unit.addedLines[i + 1] ?? ""}`),
+      (l, i) => rule.pattern.test(l) && isNew(l) && !rule.unlessNear?.test(statement(l, unit.addedLines[i + 1])),
     );
     const evidence = line === undefined ? undefined : evidenceFor(line);
     if (line === undefined || !evidence) continue;

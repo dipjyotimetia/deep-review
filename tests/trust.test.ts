@@ -346,7 +346,7 @@ describe("resolving a thread", () => {
 });
 
 describe("later reviews", () => {
-  test("a serious finding is not a duplicate of a milder one because one model says so", async () => {
+  test.each([false, true])("a serious finding is no duplicate of a milder one, closed: %p", async (closed) => {
     const minor: ScriptedFinding = {
       ...HOLE,
       title: "Unknown records give an unclear error",
@@ -358,9 +358,10 @@ describe("later reviews", () => {
     const s = await setup(findings, {}, { ".github/ai-review.yml": `${SETTINGS}ranking: {min-quality-score: 50}\n` });
     await s.run();
     expect(s.github.inline).toHaveLength(1);
+    if (closed) s.github.resolved.push(`T${s.github.inline[0]!.id}`);
     findings.splice(0, 1, { ...HOLE, duplicateOf: "known" });
     await s.push({ "src/open.ts": HEAD.replace("user: any", "user: unknown") });
-    expect(s.github.inline).toHaveLength(2);
+    expect(s.github.inline.filter((c) => c.replyTo === undefined)).toHaveLength(2);
   });
 
   test("a serious comment is not closed because its file is gone", async () => {

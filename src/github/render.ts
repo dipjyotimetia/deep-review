@@ -170,7 +170,7 @@ export function renderSummary(
  */
 function stillOpen(open: KnownFinding[], url: string): string[] {
   if (open.length === 0) return [];
-  const rank = (f: KnownFinding) => (f.severity ? SEVERITY_RANK[f.severity] : -1);
+  const rank = (f: KnownFinding) => SEVERITY_RANK[f.severity ?? "critical"];
   const cell = (text: string) => text.replaceAll("|", "\\|");
   const row = (f: KnownFinding) => {
     const label = f.severity ? `${LABEL[f.severity]}${f.unconfirmed ? ", unconfirmed" : ""}` : "";

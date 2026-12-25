@@ -117,7 +117,7 @@ describe("static rules", () => {
   test("a safe form somewhere else does not turn a rule off", () => {
     const unsafe = "ALTER TABLE t ADD COLUMN x INT NOT NULL;";
     expect(run("db/migrations/1.sql", "sql", [unsafe, "", "", "-- DEFAULT"])).toEqual(["sql/not-null-without-default"]);
-    expect(run("a.sql", "sql", ["DELETE FROM t;", "", "SELECT 1 WHERE true;"])).toEqual(["sql/unbounded-write"]);
+    expect(run("a.sql", "sql", ["DELETE FROM t;", "DELETE FROM u WHERE id = 1;"])).toEqual(["sql/unbounded-write"]);
   });
   test("text that is displayed in another order is found, and right-to-left languages are not", () => {
     expect(run("a.ts", "typescript", ["const a = '\u202E' + b;"])).toEqual(["generic/hidden-direction"]);

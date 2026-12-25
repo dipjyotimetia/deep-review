@@ -335,12 +335,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   const related = (c: VerifiedCandidate): JudgeCase["related"] => [
     ...known
       .filter((k) => sameSpot(k, issueOf(c)) || k.fingerprint === fingerprintOf(c) || sameIssue(k, issueOf(c)))
-      // Somebody has decided about a closed one, however bad it was.
-      .map((k) => ({
-        id: `K-${k.commentId}`,
-        text: k.text.slice(0, 600),
-        severity: k.closed || k.resolved ? undefined : k.severity,
-      })),
+      .map((k) => ({ id: `K-${k.commentId}`, text: k.text.slice(0, 600), severity: k.severity })),
     ...accepted
       .filter((a) => a.deterministicProof && sameSpot(issueOf(a), issueOf(c)))
       .map((a) => ({ id: a.id, text: `${a.title}. ${a.claim}`, severity: a.severity })),
@@ -488,12 +483,18 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   });
   const { publish, overflow } = applyLimits(approved, config);
   const questions: ApprovedFinding[] = [];
-  for (const [f, ...rest] of cluster(doubtful.sort(byImportance), issueOf)) {
-    const twin = approved.some((a) => sameIssue(issueOf(a), issueOf(f!)));
-    if (twin || !anchorIsValid(f!.anchor, filesByPath.get(f!.anchor.path))) {
-      record(f!, twin ? "duplicate" : "suppressed", twin ? "final" : "anchor", f!.doubt!);
-      continue;
-    }
+  // Checked one by one before they are grouped, so that a bad one at the head does not take the others with it.
+  const askable = doubtful.sort(byImportance).filter((f) => {
+    // A verified comment that sounds more harmless does not answer the question.
+    const twin = approved.some(
+      (a) => SEVERITY_RANK[a.finalSeverity] >= SEVERITY_RANK[f.finalSeverity] && sameIssue(issueOf(a), issueOf(f)),
+    );
+    const valid = anchorIsValid(f.anchor, filesByPath.get(f.anchor.path));
+    if (twin) record(f, "duplicate", "final", "a verified comment already says this");
+    else if (!valid) record(f, "suppressed", "anchor", "the position is outside the diff");
+    return valid && !twin;
+  });
+  for (const [f, ...rest] of cluster(askable, issueOf)) {
     for (const d of rest) record(d, "duplicate", "final", "describes the same root cause as another finding");
     let { fingerprint } = f!;
     while (taken.has(fingerprint)) fingerprint = nextFingerprint(fingerprint, f!.claim);

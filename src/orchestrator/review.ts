@@ -143,7 +143,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     if (settle > 0) {
       telemetry.log("info", "waiting for further pushes", { seconds: settle / 1000 });
       await pause(settle, options.signal);
-      if (options.signal.aborted || (await github.pullRequest()).headSha !== pr.headSha)
+      if (options.signal.aborted) return skip("the review was cancelled", missing);
+      if ((await github.pullRequest()).headSha !== pr.headSha)
         return skip("a newer push replaced this commit", NOTHING_TO_GATE);
     }
 
