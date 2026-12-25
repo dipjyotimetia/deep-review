@@ -68,11 +68,16 @@ describe("model gateway", () => {
     await s.run();
     expect(s.budget.state).toMatchObject({ spentMicros: RESERVED + ACTUAL, unreconciledMicros: RESERVED });
   });
-  test("retries stop after three attempts, and a bad key is not retried at all", async () => {
-    const limited = setup(Array.from({ length: 9 }, () => new ProviderError("529", "unbilled", true)));
-    await expect(limited.run()).rejects.toBeInstanceOf(ModelUnavailable);
-    await Bun.sleep(30);
-    expect(limited.calls()).toBe(3);
+  test("retries stop sooner when they may cost money, and a bad key is not retried at all", async () => {
+    for (const [billing, calls] of [
+      ["unbilled", 6],
+      ["ambiguous", 3],
+    ] as const) {
+      const limited = setup(Array.from({ length: 9 }, () => new ProviderError("529", billing, true)));
+      await expect(limited.run()).rejects.toBeInstanceOf(ModelUnavailable);
+      await Bun.sleep(30);
+      expect(limited.calls()).toBe(calls);
+    }
     const denied = setup([new ProviderError("401", "unbilled", false)]);
     await expect(denied.run()).rejects.toThrow("401");
     expect(denied.calls()).toBeLessThanOrEqual(1);

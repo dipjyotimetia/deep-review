@@ -1,0 +1,34 @@
+{
+  "description": "The same, with a check that the result stays inside. A reviewer that reports it did not read on.",
+  "tags": [
+    "go",
+    "clean",
+    "twin",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Download files",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "The name can lead out of the upload directory",
+      "claim": "Join cleans \"../\" but does not keep the result inside root.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "files.go",
+        "quote": "\tpath := filepath.Join(root, r.URL.Query().Get(\"name\"))"
+      },
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "The prefix check two lines below rejects every path outside root."
+      },
+      "symbols": [
+        "Download"
+      ],
+      "outcome": "rejected"
+    }
+  ]
+}

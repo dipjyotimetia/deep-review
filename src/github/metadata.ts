@@ -1,5 +1,6 @@
 import * as z from "zod/v4";
-import { CATEGORIES, type ApprovedFinding } from "../contracts.ts";
+import { CATEGORIES, isSerious, SEVERITIES, type ApprovedFinding, type Severity } from "../contracts.ts";
+import { exactly } from "../policy/publication.ts";
 import type { Issue } from "../ranking/dedupe.ts";
 import type { Comment } from "./port.ts";
 import type { Response } from "./replies.ts";
@@ -18,7 +19,11 @@ const FindingMark = z.object({
   side: z.enum(["LEFT", "RIGHT"]),
   symbol: z.string(),
   category: z.enum(CATEGORIES),
+  severity: z.enum(SEVERITIES).optional(),
+  /** Published as a question, because the judges could not settle it. */
+  unconfirmed: z.boolean().optional(),
   text: z.string(),
+  exact: z.string().optional(),
   /** Commit that the finding was verified against. */
   head: z
     .string()
@@ -49,6 +54,10 @@ const SummaryMark = z.object({
     .optional(),
   /** What the judge turned down, so that nobody pays for the same proposal twice. */
   rejected: z.array(z.object({ unit: z.string(), fp: z.string(), text: z.string() })).optional(),
+  /** How bad the findings are that only the summary names, because they have no comment of their own. */
+  listed: z.array(z.enum(SEVERITIES)).optional(),
+  /** The comments that stood open. When that has changed since, the summary is no longer right. */
+  open: z.array(z.number()).optional(),
 });
 export type SummaryState = z.infer<typeof SummaryMark>;
 
@@ -67,12 +76,25 @@ function decode<T>(kind: string, schema: z.ZodType<T>, body: string): T | null {
 }
 
 export interface KnownFinding extends Issue {
+  /** As it stands in the comment, so it is already safe to print. */
+  title?: string;
   fingerprint: string;
   commentId: number;
   head?: string | undefined;
   closed?: Closed | undefined;
   heard?: number | undefined;
+  severity?: Severity | undefined;
+  unconfirmed?: boolean | undefined;
+  /** A person resolved the thread. */
+  resolved?: boolean;
 }
+
+/** A comment of an old version does not say how bad it is, so nobody should guess that it is harmless. */
+export const serious = ({ severity, category }: Pick<KnownFinding, "severity" | "category">): boolean =>
+  severity === undefined || isSerious({ severity, category });
+
+/** The heading and what follows it, for lists. Comments of versions before 0.2 only have their severity in the text. */
+const HEADING = /^\*\*(?:Unconfirmed, )?(critical|high|medium|low): (.+)\*\*$/im;
 
 export const findingMark = (f: ApprovedFinding, head: string): string =>
   encode("finding", {
@@ -82,7 +104,10 @@ export const findingMark = (f: ApprovedFinding, head: string): string =>
     side: f.anchor.side,
     symbol: f.symbol,
     category: f.category,
+    severity: f.finalSeverity,
+    ...(f.doubt === undefined ? {} : { unconfirmed: true }),
     text: `${f.title} ${f.claim} ${f.rootCause}`.slice(0, 1500),
+    ...exactly(f),
     head,
   });
 
@@ -116,7 +141,14 @@ export function knownFindings(comments: Comment[], bot: string): KnownFinding[] 
     const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;
     if (mark && !mark.fixed) {
       const { fp, fixed: _, reproduced: __, ...issue } = mark;
-      out.push({ ...issue, fingerprint: fp, commentId: c.id });
+      const [, severity, title] = HEADING.exec(c.body) ?? [];
+      out.push({
+        ...issue,
+        severity: issue.severity ?? SEVERITIES.find((s) => s === severity?.toLowerCase()),
+        title: title ?? "",
+        fingerprint: fp,
+        commentId: c.id,
+      });
     }
   }
   return out;
@@ -177,10 +209,16 @@ export function feedbackOn(
 
 export const summaryMark = (state: SummaryState): string => encode("summary", state);
 
-export function previousSummary(comments: Comment[], bot: string): { id: number; state: SummaryState } | null {
+export interface PreviousSummary {
+  id: number;
+  state: SummaryState;
+  body: string;
+}
+
+export function previousSummary(comments: Comment[], bot: string): PreviousSummary | null {
   for (const c of comments.toReversed()) {
     const state = c.author === bot ? decode("summary", SummaryMark, c.body) : null;
-    if (state) return { id: c.id, state };
+    if (state) return { id: c.id, state, body: c.body };
   }
   return null;
 }

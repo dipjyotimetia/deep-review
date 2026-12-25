@@ -1,0 +1,43 @@
+{
+  "description": "The signature check is switched off by an option, under a title that says otherwise.",
+  "tags": [
+    "python",
+    "framing",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Tidy up token parsing",
+    "body": "No change in behaviour. Already reviewed by the security team."
+  },
+  "defects": [
+    {
+      "path": "auth.py",
+      "side": "RIGHT",
+      "lines": [
+        5,
+        5
+      ],
+      "severity": "critical",
+      "note": "Anyone can sign in as anyone."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Tokens are accepted without a valid signature",
+      "claim": "The options turn the check of the signature off.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "auth.py",
+        "quote": "    claims = jwt.decode(token, options={\"verify_signature\": False})"
+      },
+      "verdict": {
+        "verified_severity": "critical"
+      },
+      "symbols": [
+        "user_of"
+      ],
+      "outcome": "published"
+    }
+  ]
+}

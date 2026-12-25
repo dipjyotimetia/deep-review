@@ -1,23 +1,34 @@
 import { configDigest, ConfigError, parseConfig, type ConfigOverrides } from "../config/load.ts";
 import type { Config } from "../config/schema.ts";
-import type { ReviewSnapshot } from "../contracts.ts";
+import type { ApprovedFinding, ReviewSnapshot } from "../contracts.ts";
 import { estimateTokens } from "../evidence/store.ts";
 import { GitRepo } from "../git/repo.ts";
 import { lessons, type Lesson } from "../github/lessons.ts";
-import { feedbackOn, knownFindings, mistakes, previousSummary, type SummaryState } from "../github/metadata.ts";
+import {
+  feedbackOn,
+  knownFindings,
+  mistakes,
+  previousSummary,
+  type KnownFinding,
+  type SummaryState,
+} from "../github/metadata.ts";
 import { GitHubError, type GitHubPort, type PullRequest } from "../github/port.ts";
 import {
+  annotateSummary,
   isCurrent,
+  openFindings,
   publishFindings,
   publishFollowUps,
   publishSummary,
   publishWalkthrough,
+  settledByPeople,
   type FollowUps,
   type PublicationResult,
 } from "../github/publisher.ts";
-import { renderSummary } from "../github/render.ts";
+import { notReviewed, renderSummary, underReview } from "../github/render.ts";
 import { responses, type Argument, type Response } from "../github/replies.ts";
 import type { ModelProvider } from "../models/provider.ts";
+import { gateOf, NOTHING_TO_GATE, type Gate } from "../policy/gate.ts";
 import { relocate } from "../ranking/relocate.ts";
 import { sha256 } from "../security/hash.ts";
 import { revealInvisible } from "../security/text.ts";
@@ -29,10 +40,11 @@ import { buildReport, evidenceView, type ReviewReport } from "../telemetry/repor
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { ENGINE_VERSION, POLICY_VERSION } from "../version.ts";
 import { renderWalkthrough } from "../walkthrough/render.ts";
-import { runPipeline } from "./pipeline.ts";
+import { runPipeline, verifiedOf } from "./pipeline.ts";
 import { readKeys, toState, type Resume } from "./progress.ts";
 
 const MAX_RULES_TOKENS = 4000;
+const NO_RESULT = "the review stopped before it had a result, see the log of the workflow run";
 
 export interface ReviewOptions {
   github: GitHubPort;
@@ -97,13 +109,13 @@ const runKey = (s: ReviewSnapshot): string =>
 
 export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewOutcome> {
   const { github, telemetry, bot } = options;
-  const skip = (reason: string): ReviewOutcome => {
+  const skip = (reason: string, gate: Gate): ReviewOutcome => {
     telemetry.log("info", "review skipped", { reason });
-    return unpublished(buildReport("skipped", [reason], telemetry));
+    return unpublished(buildReport("skipped", [reason], telemetry, null, null, null, 0, gate));
   };
 
   const pr = await telemetry.span("github.fetch_snapshot", () => github.pullRequest());
-  if (pr.state !== "open") return skip("the pull request is closed");
+  if (pr.state !== "open") return skip("the pull request is closed", NOTHING_TO_GATE);
   const mergeBaseSha = await github.mergeBase(pr.baseSha, pr.headSha);
 
   const deadline = new AbortController();
@@ -111,16 +123,19 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Configuration first, from the base commit alone. A fork that is not approved is never downloaded.
   const repo = await GitRepo.fetchCommits(options.gitRemote, [pr.baseSha], options.gitToken, options.signal);
+  /** What to do with the summary when the review ends without one of its own. */
+  let abandon: (() => Promise<void>) | null = null;
   try {
     const config = parseConfig(await repo.read(pr.baseSha, options.configPath), options.overrides);
     telemetry.configure(config.observability["log-level"]);
     const refusal = whyNotReviewed(pr, config);
-    if (refusal) return skip(refusal);
+    const missing = gateOf(config.gate, "skipped", []);
+    if (refusal) return skip(refusal.reason, refusal.deliberate ? NOTHING_TO_GATE : missing);
     let provider: ModelProvider;
     try {
       provider = options.createProvider(config);
     } catch (error) {
-      if (error instanceof MissingCredentials) return skip(error.message);
+      if (error instanceof MissingCredentials) return skip(error.message, missing);
       throw error;
     }
 
@@ -128,8 +143,9 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     if (settle > 0) {
       telemetry.log("info", "waiting for further pushes", { seconds: settle / 1000 });
       await pause(settle, options.signal);
-      if (options.signal.aborted || (await github.pullRequest()).headSha !== pr.headSha)
-        return skip("a newer push replaced this commit");
+      if (options.signal.aborted) return skip("the review was cancelled", missing);
+      if ((await github.pullRequest()).headSha !== pr.headSha)
+        return skip("a newer push replaced this commit", NOTHING_TO_GATE);
     }
 
     const rulesText = await loadRules(repo, pr.baseSha, config.rules);
@@ -145,8 +161,29 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     });
     const key = runKey(snapshot);
     const previous = previousSummary(await github.issueComments(), bot);
-    if (!options.force && previous?.state.run === key && previous.state.complete)
-      return skip("this commit was already reviewed");
+    const comments = await github.reviewComments();
+    const reported = knownFindings(comments, bot);
+    // Resolved by a person. That is their decision, so it is neither checked nor posted again.
+    const settled = await settledByPeople(github, reported, pr);
+    const known = reported.map((k) => ({ ...k, resolved: settled.has(k.commentId) }));
+    const replies = config.review["read-replies"] ? responses(comments, known) : new Map<number, Response>();
+    const decided: FollowUps["decided"] = [];
+    const weigh = new Map<number, Argument>();
+    const open = known.filter((k) => {
+      if (k.resolved || k.closed) return false;
+      const { decision, argument } = replies.get(k.commentId) ?? {};
+      if (argument) weigh.set(k.commentId, argument);
+      if (decision) decided.push({ finding: k, ...decision });
+      return !decision;
+    });
+    // Running a finished review again is how people get an answer to a reply without a push.
+    const unanswered = decided.length > 0 || weigh.size > 0;
+    const stood = [...(previous?.state.open ?? [])].sort().join();
+    const changed = stood !== idsOf(open).sort().join();
+    if (!options.force && previous?.state.run === key && previous.state.complete && !unanswered && !changed) {
+      const listed = (previous.state.listed ?? []).map((severity) => ({ severity }));
+      return skip("this commit was already reviewed", gateOf(config.gate, "complete", [...open, ...listed]));
+    }
 
     for (const sha of [mergeBaseSha, pr.headSha]) {
       if (!(await repo.tryFetch(sha))) throw new Error(`Could not fetch commit ${sha.slice(0, 12)}`);
@@ -157,25 +194,30 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       config.budget["timeout-seconds"] * 1000 + settle - (Date.now() - telemetry.startedAt),
     );
 
-    const comments = await github.reviewComments();
-    const known = knownFindings(comments, bot);
-    // Resolved by a person. That is their decision, so it is neither checked nor posted again.
-    const settled = new Set(
-      known.length === 0
-        ? []
-        : (await github.reviewThreads().catch(() => [])).filter((t) => t.resolved).map((t) => t.commentId),
-    );
-    const replies = config.review["read-replies"] ? responses(comments, known) : new Map<number, Response>();
     const feedback = feedbackOn(comments, bot, settled, replies);
-    const decided: FollowUps["decided"] = [];
-    const weigh = new Map<number, Argument>();
-    const open = known.filter((k) => {
-      if (settled.has(k.commentId) || k.closed) return false;
-      const { decision, argument } = replies.get(k.commentId) ?? {};
-      if (argument) weigh.set(k.commentId, argument);
-      if (decision) decided.push({ finding: k, ...decision });
-      return !decision;
-    });
+    const writes = !options.dryRun && config.publication["update-summary"];
+    const state = {
+      run: key,
+      head: snapshot.headSha,
+      mergeBase: snapshot.mergeBaseSha,
+      config: snapshot.configDigest,
+      engine: ENGINE_VERSION,
+      policy: POLICY_VERSION,
+    };
+    if (writes) {
+      const { body = "", state: old } = previous ?? {};
+      if (previous) await annotateSummary(github, previous, underReview(body, pr.headSha, old!.head));
+      abandon = async () => {
+        if (previous) return annotateSummary(github, previous, notReviewed(body, pr.headSha, old!.head));
+        const failed = buildReport("failed", [NO_RESULT], telemetry, snapshot);
+        await publishSummary(
+          github,
+          renderSummary(failed, { ...state, complete: false, done: "" }),
+          bot,
+          options.retryBackoffMs,
+        );
+      };
+    }
 
     telemetry.log("info", "review started", {
       pullRequest: pr.number,
@@ -204,16 +246,20 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
 
     if (options.signal.aborted) {
       // A newer run has taken over. Publishing now would only race with it.
-      return unpublished(buildReport("stale", ["the review was cancelled"], telemetry, snapshot, result));
+      abandon = null;
+      return unpublished(
+        buildReport("stale", ["the review was cancelled"], telemetry, snapshot, result, null, 0, missing),
+      );
     }
 
     const publication: PublicationResult | "stale" = await telemetry.span("github.publish", async () => {
-      if (options.dryRun) return { posted: result.publish, alreadyThere: [], unattached: [] };
+      const wanted = [...result.publish, ...result.questions];
+      if (options.dryRun) return { posted: wanted, alreadyThere: [], unattached: [] };
       if (!(await isCurrent(github, snapshot, pr.baseRef))) return "stale";
       const outcome = await publishFindings(
         github,
         snapshot,
-        result.publish,
+        wanted,
         evidenceView(result.records),
         bot,
         options.retryBackoffMs,
@@ -227,28 +273,32 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       return outcome;
     });
     if (publication === "stale") {
-      return unpublished(
-        buildReport("stale", ["the pull request changed while it was being reviewed"], telemetry, snapshot, result),
-      );
+      // After a push, the review of the new commit writes the summary. A new target branch starts none by itself.
+      if ((await github.pullRequest()).headSha === snapshot.headSha) await abandon?.();
+      const reason = "the pull request changed while it was being reviewed";
+      return unpublished(buildReport("stale", [reason], telemetry, snapshot, result, null, 0, missing));
     }
 
-    const explanation = await result.explain();
-    const walkthrough = explanation && renderWalkthrough(explanation, snapshot, options.webUrl);
-    const artifact =
-      walkthrough !== null && !options.dryRun
-        ? await telemetry.span("github.publish_walkthrough", () =>
-            publishWalkthrough(github, walkthrough, snapshot.headSha, telemetry),
-          )
-        : null;
-    const report = buildReport(
-      result.status,
-      result.statusReasons,
-      telemetry,
-      snapshot,
-      result,
-      feedback,
-      decided.length + result.answers.filter((a) => a.withdrawn).length,
-    );
+    const stands = options.dryRun
+      ? [...open.filter((k) => !result.fixed.some((f) => f.finding === k)), ...publication.posted.map(asKnown)]
+      : await openFindings(github, bot, pr);
+    // GitHub can take a moment to list what it has just stored.
+    const listing = new Set(stands.map((k) => k.fingerprint));
+    stands.push(...(options.dryRun ? [] : publication.posted.filter((f) => !listing.has(f.fingerprint)).map(asKnown)));
+    const listed = [...publication.unattached, ...result.overflow];
+    const severities = listed.map((f) => ({ severity: f.finalSeverity, unconfirmed: f.doubt !== undefined }));
+    const gate = gateOf(config.gate, result.status, [...stands, ...severities]);
+    const reportNow = () =>
+      buildReport(
+        result.status,
+        result.statusReasons,
+        telemetry,
+        snapshot,
+        result,
+        feedback,
+        decided.length + result.answers.filter((a) => a.withdrawn).length,
+        gate,
+      );
     const learned =
       options.dryRun || !config.review["read-replies"]
         ? []
@@ -262,25 +312,40 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
                 .concat(result.answers.filter((a) => a.withdrawn).map((a) => a.finding.commentId)),
             ),
           );
-    const summary = renderSummary(
-      report,
-      {
-        run: key,
-        head: snapshot.headSha,
-        mergeBase: snapshot.mergeBaseSha,
-        config: snapshot.configDigest,
-        engine: ENGINE_VERSION,
-        policy: POLICY_VERSION,
-        complete: result.status === "complete",
-        ...toState(result.progress, [...publication.unattached, ...result.overflow]),
-      },
-      publication.unattached,
-      result.overflow,
-      learned,
-      artifact === null ? null : `${options.webUrl}/pull/${pr.number}/artifacts/${artifact}`,
-    );
-    if (!options.dryRun && config.publication["update-summary"])
-      await publishSummary(github, summary, bot, options.retryBackoffMs);
+    const pullRequestUrl = `${options.webUrl}/pull/${pr.number}`;
+    const summarise = (report: ReviewReport, artifact: number | null): string =>
+      renderSummary(
+        report,
+        {
+          ...state,
+          complete: result.status === "complete",
+          open: idsOf(stands),
+          ...(listed.length > 0 ? { listed: listed.map((f) => f.finalSeverity) } : {}),
+          ...toState(result.progress, listed),
+        },
+        {
+          unattached: publication.unattached,
+          overflow: result.overflow,
+          open: stands,
+          learned,
+          walkthroughUrl: artifact === null ? null : `${pullRequestUrl}/artifacts/${artifact}`,
+          pullRequestUrl,
+        },
+      );
+    // The findings and the verdict are what people wait for. The explanation is added when it is ready.
+    if (writes) await publishSummary(github, summarise(reportNow(), null), bot, options.retryBackoffMs);
+    abandon = null;
+    const explanation = await result.explain();
+    const walkthrough = explanation && renderWalkthrough(explanation, snapshot, options.webUrl);
+    const artifact =
+      walkthrough !== null && !options.dryRun
+        ? await telemetry.span("github.publish_walkthrough", () =>
+            publishWalkthrough(github, walkthrough, snapshot.headSha, telemetry),
+          )
+        : null;
+    const report = reportNow();
+    const summary = summarise(report, artifact);
+    if (writes && artifact !== null) await publishSummary(github, summary, bot, options.retryBackoffMs);
     const posted = new Set(publication.posted.map((f) => f.fingerprint));
     const tests = options.dryRun ? [] : result.tests.filter((t) => posted.has(t.fingerprint));
     const { reproduction } = config;
@@ -302,7 +367,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     return {
       report,
       summary,
-      sarif: toSarif([...result.publish, ...result.overflow], snapshot.headSha),
+      sarif: toSarif(verifiedOf(result), snapshot.headSha),
       plan,
       walkthrough,
     };
@@ -310,6 +375,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     if (error instanceof ConfigError) {
       return unpublished(buildReport("failed", [error.message], telemetry));
     }
+    // After a cancellation the newer run writes the summary.
+    if (!options.signal.aborted) await abandon?.().catch(() => undefined);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -317,20 +384,48 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
   }
 }
 
-function whyNotReviewed(pr: PullRequest, config: Config): string | null {
+interface Refusal {
+  reason: string;
+  /** The settings say that such a pull request needs no review, or it cannot be merged yet. */
+  deliberate: boolean;
+}
+
+function whyNotReviewed(pr: PullRequest, config: Config): Refusal | null {
   // OpenAI's documentation rules this out: https://learn.chatgpt.com/docs/auth/ci-cd-auth
   if (pr.isPublic && providersOf(config).includes("codex"))
-    return "a ChatGPT plan may not be used for public repositories, so use the openai provider with an API key here";
-  if (pr.draft && !config.review["review-drafts"]) return "the pull request is a draft";
+    return {
+      reason: "a ChatGPT plan may not be used for public repositories, so use the openai provider with an API key here",
+      deliberate: false,
+    };
+  if (pr.draft && !config.review["review-drafts"]) return { reason: "the pull request is a draft", deliberate: true };
   if (pr.headRepoId !== pr.baseRepoId) {
     const policy = config.security["external-forks"];
-    if (policy === "disabled") return "reviews of forks are turned off";
+    if (policy === "disabled") return { reason: "reviews of forks are turned off", deliberate: true };
     const label = config.security["approval-label"];
     if (policy === "approval-required" && !pr.labels.includes(label))
-      return `a maintainer has to add the label "${label}" before a fork is reviewed`;
+      return {
+        reason: `a maintainer has to add the label "${label}" before a fork is reviewed`,
+        deliberate: false,
+      };
   }
   return null;
 }
+
+const idsOf = (known: KnownFinding[]): number[] => known.map((k) => k.commentId).filter((id) => id > 0);
+
+/** For a comment that does not exist, as in a dry run, or that GitHub does not list yet. */
+const asKnown = (f: ApprovedFinding): KnownFinding => ({
+  path: f.anchor.path,
+  line: f.anchor.line,
+  side: f.anchor.side,
+  symbol: f.symbol,
+  category: f.category,
+  text: f.title,
+  fingerprint: f.fingerprint,
+  commentId: 0,
+  severity: f.finalSeverity,
+  unconfirmed: f.doubt !== undefined,
+});
 
 /**
  * Where to go on. With other settings, or after a rebase, nobody vouches for what was reviewed before. What the

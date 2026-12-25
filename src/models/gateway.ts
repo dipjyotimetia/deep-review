@@ -6,6 +6,8 @@ import { isSubscription } from "./catalog.ts";
 import { ProviderError, type ModelProvider, type ModelRequest } from "./provider.ts";
 
 const MAX_ATTEMPTS = 3;
+/** A request that was turned away costs nothing. Giving up on it early leaves code unread, so there is more patience. */
+const MAX_UNBILLED_ATTEMPTS = 6;
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 20_000;
 /** The provider calls its own token count an estimate. */
@@ -77,8 +79,8 @@ export class ModelGateway {
           if (subscription) this.telemetry.subscriptionMicros += reservation.micros;
         }
         this.telemetry.count("review_llm_errors_total");
-        if (!failure.retryable || attempt >= MAX_ATTEMPTS || this.signal.aborted)
-          throw new ModelUnavailable(failure.message);
+        const most = failure.billing === "unbilled" ? MAX_UNBILLED_ATTEMPTS : MAX_ATTEMPTS;
+        if (!failure.retryable || attempt >= most || this.signal.aborted) throw new ModelUnavailable(failure.message);
         const backoff = failure.retryAfterMs ?? this.backoffMs * 2 ** (attempt - 1) * (0.5 + Math.random());
         if (backoff > MAX_BACKOFF_MS)
           throw new ModelUnavailable(`${failure.message}; the provider asked for a longer wait than a review allows`);

@@ -13,9 +13,11 @@ Instead of `base/` and `head/`, `case.json` can name a public repository and two
 
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
-`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `walkthrough` says whether the change is one that needs explaining; without it, no walkthrough is asked for. `unread` names changed files that the summary has to list as not reviewed. A prepared finding can have an `outcome` that it must reach, `asks` for code that the judge must be shown first, and `by: overview` for the pass that compares files. Like a real model, the scripted reviewer only proposes kinds of defects that the prompt asks for.
+`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `walkthrough` says whether the change is one that needs explaining; without it, no walkthrough is asked for. `unread` names changed files that the summary has to list as not reviewed. A prepared finding can have an `outcome` that it must reach, `asks` for code that the judge must be shown first, and `by: overview` for the pass that compares files. A finding with the outcome `asked` is one that has to reach a person as a question. Like a real model, the scripted reviewer only proposes kinds of defects that the prompt asks for.
 
 `earlier` holds a comment from an earlier review with a reply, and whether that reply should make the reviewer take it back.
+
+Cases whose name ends in `-fixed` are twins: the same change with the defect repaired. A reviewer that reports both versions has recognised a pattern and not read the code.
 
 ## Public benchmarks
 
@@ -38,6 +40,8 @@ These sets also count style, tests and documentation, which this reviewer leaves
 
 ## Reading the numbers
 
+- "Critical and high-severity defects that a person gets to see" is the number to watch when nothing may slip through. It counts verified comments, findings over the limit and unconfirmed ones. Behind it stands where the others were lost: "not proposed" needs a better reader or more context, and anything else is a gate that turned down something true. `--min-surfaced 90` makes the command fail below 90%.
+- "Needless questions" is what that costs: unconfirmed findings where there is no defect.
 - Precision is `n/a` when nothing was published. A silent reviewer does not have perfect precision.
 - "Judge alone" compares only the judge's decisions with the reference. Low judge precision means that it lets bad proposals through. Low judge recall means that it throws good ones away, and then a better reviewer prompt will not help. Defects without a position are left out.
 - `--runs 3` repeats every case and shows how many gave the same result each time. A difference between two configurations that is smaller than the difference between two runs of one of them means nothing.

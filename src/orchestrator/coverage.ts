@@ -1,9 +1,11 @@
 import picomatch from "picomatch";
+import { languageOf } from "../analysis/languages.ts";
 import { buildUnits } from "../analysis/units.ts";
 import type { Config } from "../config/schema.ts";
 import type { ChangeUnit, ReviewSnapshot } from "../contracts.ts";
 import { parseDiff, type FileDiff } from "../diff/parser.ts";
 import { MAX_FILE_BYTES, type GitRepo } from "../git/repo.ts";
+import { credentialIn } from "../security/credentials.ts";
 import type { Resume } from "./progress.ts";
 
 export interface SkippedFile {
@@ -20,6 +22,10 @@ export interface Coverage {
   filesReviewed: number;
   unitsEligible: number;
   unitsReviewed: number;
+  /** Units that the strong model read as well, without the author's description. */
+  unitsReadTwice: number;
+  /** Minor results of other tools that nobody judged, because there were too many. */
+  linterResultsLeft: number;
   /** Units that this review left alone, because an earlier one finished them. */
   unitsUnchangedSinceLastReview: number;
   /** Changed files that nobody read. */
@@ -54,6 +60,21 @@ async function isGenerated(file: FileDiff, { repo, snapshot }: CoverageInput): P
 
 /** What runs or ships without ever being read. A change here can hide anything. */
 const SHIPPED = /(^|\/)(vendor|node_modules|dist|build|out|third_party)\/|\.min\.js$/;
+/** The name of a directory says no more than a marker in the file does: anybody can choose it. */
+const CALLED_GENERATED = /(^|\/)(generated|__generated__|gen)\//;
+/** Programs, and archives that a build may unpack. */
+const CARRIES_CODE =
+  /\.(wasm|so|dll|dylib|exe|bin|a|o|jar|war|class|pyc|node|whl|zip|tar|t?gz|t?xz|bz2|7z|deb|rpm|dmg|msi)$/i;
+/** What people and later reviews are told to do. The next pull request is judged by it. */
+const INSTRUCTS =
+  /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL|REVIEW)\.md$|(^|\/)\.cursorrules$|(^|\/)\.(cursor|claude|agents)\/|(^|\/)copilot-instructions\.md$|^\.github\/review-rules\.md$/i;
+const isCode = (path: string): boolean => !["text", "json", "markdown"].includes(languageOf(path));
+
+/** Why a file was not read although it has text: every changed line is a comment or documentation. */
+export const onlyProse = (path: string, rules: readonly string[]): Omit<SkippedFile, "path"> =>
+  INSTRUCTS.test(path) || rules.includes(path)
+    ? { reason: "tells coding agents or later reviews what to do", check: true }
+    : { reason: "only comments or documentation changed", check: false };
 /** A lockfile, and the files next to it that explain why it changed. */
 const LOCKS: [lock: RegExp, manifest: RegExp][] = [
   [
@@ -75,12 +96,24 @@ function whyExcluded(file: FileDiff, all: FileDiff[]): Omit<SkippedFile, "path">
   if (lock && !all.some((f) => lock[1].test(f.newPath)))
     return { reason: "lockfile changed without its manifest", check: true };
   if (SHIPPED.test(file.newPath)) return { reason: "build output or a copy of other code", check: true };
+  if (file.status === "added" && CALLED_GENERATED.test(file.newPath) && isCode(file.newPath))
+    return { reason: "new code in a directory for generated files", check: true };
   return plain;
 }
 
+/** Somebody may have wanted that, so such a review is not complete. */
+const HIDDEN = "some source files could not be read as text";
+
 /** Files without text to review. Null when there is some. */
 function whyUnreadable(file: FileDiff, inTree: boolean): Omit<SkippedFile, "path"> | null {
-  if (file.binary) return { reason: "binary file", check: false };
+  if (file.binary) {
+    if (file.status === "deleted") return { reason: "binary file", check: false };
+    // One NUL byte is enough for git to call a file binary, and a script with one in a comment still runs.
+    if (isCode(file.newPath)) return { reason: "named like source code, but holds binary data", check: true };
+    return CARRIES_CODE.test(file.newPath)
+      ? { reason: "program or archive, which can hold code", check: true }
+      : { reason: "binary file", check: false };
+  }
   if (file.hunks.length === 0) return file.modeChanged ? { reason: "only the file mode changed", check: false } : null;
   if (inTree) return null;
   const submodule = file.hunks[0]!.lines.some((l) => /^Subproject commit [0-9a-f]{40}/.test(l.text));
@@ -88,6 +121,9 @@ function whyUnreadable(file: FileDiff, inTree: boolean): Omit<SkippedFile, "path
     ? { reason: "submodule points at another commit", check: true }
     : { reason: "symbolic link", check: true };
 }
+
+const addedText = (file: FileDiff): string[] =>
+  file.hunks.flatMap((h) => h.lines.flatMap((l) => (l.type === "add" ? [l.text] : [])));
 
 /** Everything that changed is either in the result or in `coverage.skipped`. Only pure renames are in neither. */
 export async function eligibleFiles(
@@ -99,8 +135,28 @@ export async function eligibleFiles(
   const { repo, snapshot } = input;
   const excluded = excludes(input.config);
   const out: FileDiff[] = [];
+  const read = all.filter((f) => !f.binary && !excluded(f.newPath));
+  // One process for all of them, instead of one for each.
+  await Promise.all([
+    repo.preload(
+      snapshot.headSha,
+      read.map((f) => f.newPath),
+    ),
+    repo.preload(
+      snapshot.mergeBaseSha,
+      read.map((f) => f.oldPath),
+    ),
+  ]);
   for (const file of all) {
-    const skip = (why: Omit<SkippedFile, "path">) => coverage.skipped.push({ path: file.newPath, ...why });
+    const skip = (why: Omit<SkippedFile, "path">) => {
+      const found = addedText(file)
+        .map((line, i, all) => credentialIn(line, all[i + 1]))
+        .find(Boolean);
+      coverage.skipped.push({
+        path: file.newPath,
+        ...(found ? { reason: `holds what has the format of ${found}`, check: true } : why),
+      });
+    };
     const deleted = file.status === "deleted";
     const entry = (await repo.tree(deleted ? snapshot.mergeBaseSha : snapshot.headSha)).get(
       deleted ? file.oldPath : file.newPath,
@@ -109,12 +165,19 @@ export async function eligibleFiles(
     if (excluded(file.newPath)) {
       coverage.filesExcluded++;
       skip(whyExcluded(file, all));
-    } else if (unreadable) skip(unreadable);
-    else if (!entry || file.hunks.length === 0) continue;
+    } else if (unreadable) {
+      skip(unreadable);
+      if (file.binary && !deleted && isCode(file.newPath)) partial.add(HIDDEN);
+    } else if (!entry || file.hunks.length === 0) continue;
     else if (entry.size > MAX_FILE_BYTES) {
       coverage.filesEligible++;
       skip({ reason: "file is too large", check: true });
       partial.add("some files were too large to analyse");
+    } else if (!deleted && (await repo.read(snapshot.headSha, file.newPath)) === null) {
+      // Git only looks for a NUL byte at the start of a file. Further down it hides the file from us, not from git.
+      coverage.filesEligible++;
+      skip({ reason: "holds binary data, so its text could not be read", check: true });
+      partial.add(HIDDEN);
     } else if (await isGenerated(file, input)) {
       coverage.filesExcluded++;
       skip({ reason: "generated file", check: false });
@@ -138,16 +201,6 @@ export interface Work {
 export async function classify(files: FileDiff[], input: CoverageInput, coverage: Coverage): Promise<Work> {
   const { repo, snapshot, resume } = input;
   const found: Omit<ChangeUnit, "id">[] = [];
-  await Promise.all([
-    repo.preload(
-      snapshot.headSha,
-      files.map((f) => f.newPath),
-    ),
-    repo.preload(
-      snapshot.mergeBaseSha,
-      files.map((f) => f.oldPath),
-    ),
-  ]);
   for (const file of files) found.push(...(await buildUnits(file, repo, snapshot.mergeBaseSha, snapshot.headSha)));
 
   let untouched = new Set<string>();

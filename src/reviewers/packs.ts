@@ -8,6 +8,7 @@ import opentelemetry from "../../rules/opentelemetry.md" with { type: "text" };
 import postgres from "../../rules/postgres.md" with { type: "text" };
 import python from "../../rules/python.md" with { type: "text" };
 import rust from "../../rules/rust.md" with { type: "text" };
+import security from "../../rules/security.md" with { type: "text" };
 import temporal from "../../rules/temporal.md" with { type: "text" };
 import terraform from "../../rules/terraform.md" with { type: "text" };
 import typescript from "../../rules/typescript.md" with { type: "text" };
@@ -27,6 +28,7 @@ const mentions = (pattern: RegExp) => (_: ChangeUnit, code: string) => pattern.t
 
 /** Domain knowledge is added to a pass when the change calls for it. It is not one more agent on every PR. */
 const PACKS: Pack[] = [
+  { name: "Security", text: security, applies: (u) => u.categories.includes("security") },
   { name: "Go", text: go, applies: language("go") },
   { name: "TypeScript and JavaScript", text: typescript, applies: language("typescript", "tsx", "javascript") },
   { name: "Python", text: python, applies: language("python") },
@@ -55,7 +57,7 @@ const PACKS: Pack[] = [
 ];
 
 export function packsFor(units: ChangeUnit[], code: string): { name: string; text: string }[] {
-  return PACKS.filter((p) => units.some((u) => p.applies(u, code))).slice(0, 4);
+  return PACKS.filter((p) => units.some((u) => p.applies(u, code))).slice(0, 5);
 }
 
 export const LENSES: Record<Category, string> = {

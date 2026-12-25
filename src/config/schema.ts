@@ -47,12 +47,14 @@ export const ConfigSchema = z.strictObject({
       mode: z.enum(["incremental", "full"]).default("incremental"),
       "review-drafts": z.boolean().default(false),
       /** After a push, wait this long for the next one. The workflow cancels a review that a newer push replaces. */
-      "settle-seconds": z.int().min(0).max(600).default(30),
+      "settle-seconds": z.int().min(0).max(600).default(10),
       "max-inline-comments": z.int().min(0).max(50).default(10),
       "max-comments-per-file": z.int().min(1).max(50).default(3),
       "critical-ignores-limits": z.boolean().default(true),
       /** Check earlier findings again after a push, and close the ones that were fixed. */
       "resolve-fixed": z.boolean().default(true),
+      /** What the strong model reads itself, next to the small one. "all" leaves out tests and documentation. */
+      "strong-reader": z.enum(["high-risk", "all"]).default("all"),
       /** Act on what people with access to the repository reply to a finding. */
       "read-replies": z.boolean().default(true),
     })
@@ -136,7 +138,7 @@ export const ConfigSchema = z.strictObject({
         .max(MAX_MODEL_CALLS)
         .default(300)
         .describe("Unless it is written, it grows with max-cost-usd"),
-      "max-concurrency": z.int().min(1).max(16).default(4),
+      "max-concurrency": z.int().min(1).max(16).default(8),
       "max-escalations": z.int().min(0).max(20).default(5),
       "timeout-seconds": z.int().min(10).max(3600).default(600),
       /** Discovery may not spend more than this share, so judging is always affordable. */
@@ -162,6 +164,8 @@ export const ConfigSchema = z.strictObject({
       counterexamples: z.enum(["off", "high-severity", "all"]).default("high-severity"),
       "second-judge": z.enum(["off", "critical", "high-and-critical"]).default("critical"),
       "semantic-rerank": z.boolean().default(false),
+      /** Ask the second judge too before a serious finding is dropped because the first one turned it down. */
+      "second-look": z.boolean().default(true),
       /** Rules that type check changed TypeScript. Nothing is installed or executed. */
       "type-analysis": z.boolean().default(true),
     })
@@ -220,8 +224,19 @@ export const ConfigSchema = z.strictObject({
   publication: z
     .strictObject({
       "update-summary": z.boolean().default(true),
+      /** Comments on serious findings that the judges could not settle. With 0, the summary only lists them. */
+      "max-unconfirmed": z.int().min(0).max(20).default(3),
       /** Explain the change in the pull request's Artifacts tab. "auto" leaves out changes that explain themselves. */
       walkthrough: z.enum(["off", "auto", "always"]).default("auto"),
+    })
+    .prefault({}),
+  /** When the action fails, so that a required check can block the merge. */
+  gate: z
+    .strictObject({
+      /** Open findings of this severity or worse, also those of earlier reviews and unconfirmed ones. */
+      "fail-on": z.enum(["off", "critical", "high"]).default("critical"),
+      /** Anything but a complete review of the current commit: no key, no label on a fork, or a part that was not read. */
+      "require-complete": z.boolean().default(true),
     })
     .prefault({}),
   /** Tests for serious findings. They run in a separate job, see docs/reproduction.md. */

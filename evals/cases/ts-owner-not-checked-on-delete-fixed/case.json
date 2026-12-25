@@ -1,0 +1,34 @@
+{
+  "description": "The same function with the owner in the statement.",
+  "tags": [
+    "typescript",
+    "clean",
+    "twin",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Delete notes",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Any user can delete any note",
+      "claim": "The statement does not ask who owns the note, unlike readNote.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "src/notes.ts",
+        "quote": "  await db.run(\"DELETE FROM notes WHERE id = ? AND owner = ?\", [id, user]);"
+      },
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "The statement names the owner."
+      },
+      "symbols": [
+        "deleteNote"
+      ],
+      "outcome": "rejected"
+    }
+  ]
+}

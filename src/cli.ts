@@ -23,7 +23,7 @@ import { GitRepo } from "./git/repo.ts";
 import { GitHubClient } from "./github/client.ts";
 import { PROVIDERS } from "./models/catalog.ts";
 import { KEYED, ProviderRouter, providersOf, type Credentials } from "./models/router.ts";
-import { runPipeline } from "./orchestrator/pipeline.ts";
+import { runPipeline, verifiedOf } from "./orchestrator/pipeline.ts";
 import { loadRules, reviewPullRequest } from "./orchestrator/review.ts";
 import { toSarif } from "./report/sarif.ts";
 import { exportOtlp, otlpTarget } from "./telemetry/otlp.ts";
@@ -36,7 +36,7 @@ const USAGE = `deep-review ${ENGINE_VERSION}
   reviewer review --local [--base main] [--head HEAD]      review local commits and print the result
   reviewer review --repo owner/repo --pr 142 [--dry-run]   review a pull request
   reviewer explain --finding F-001 [--report FILE]         show why a finding was published or dropped
-  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME] [--runs N]
+  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME] [--runs N] [--min-surfaced 95]
   reviewer replay --repo DIR [--limit 30]                 real commits, stand-in replies: is the budget large enough?
   reviewer import --format reviewbench|martian|swe-prbench --input DIR --output DIR [--limit N]
   reviewer config validate [FILE]
@@ -75,6 +75,7 @@ const { values, positionals } = parseArgs({
     output: { type: "string" },
     limit: { type: "string" },
     runs: { type: "string", default: "1" },
+    "min-surfaced": { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -120,17 +121,18 @@ async function saveReport(report: ReviewReport, sarif: object | null): Promise<v
 
 function printFindings(report: ReviewReport): void {
   console.log(`Status: ${report.status}${report.statusReasons.length ? ` (${report.statusReasons.join("; ")})` : ""}`);
-  for (const r of report.records.filter((x) => x.outcome === "published")) {
+  for (const r of report.records.filter((x) => x.outcome === "published" || x.outcome === "asked")) {
     console.log(
-      `\n[${r.severity}] ${r.title}\n  ${r.path}:${r.line}  ${r.category}, quality ${r.quality}\n  ${r.reason}`,
+      `\n[${r.severity}${r.outcome === "asked" ? ", unconfirmed" : ""}] ${r.title}\n  ${r.path}:${r.line}  ${r.category}, quality ${r.quality}\n  ${r.reason}`,
     );
   }
   const f = report.findings;
   if (f) {
     console.log(
-      `\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published`,
+      `\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published, ${f.unconfirmed} unconfirmed`,
     );
   }
+  if (report.gate && !report.gate.passed) console.log(`The gate fails: ${report.gate.reasons.join("; ")}`);
   const plan =
     report.subscriptionMicros > 0
       ? ` (and plan usage worth $${(report.subscriptionMicros / 1_000_000).toFixed(4)} at API prices)`
@@ -172,7 +174,7 @@ async function reviewLocal(): Promise<number> {
   });
   const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result);
   printFindings(report);
-  await saveReport(report, toSarif([...result.publish, ...result.overflow], headSha));
+  await saveReport(report, toSarif(verifiedOf(result), headSha));
   return report.status === "failed" ? 1 : 0;
 }
 
@@ -243,6 +245,8 @@ async function evaluate(): Promise<number> {
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1 || runs > 10)
     throw new UsageError("--runs must be a whole number from 1 to 10");
+  const least = values["min-surfaced"] === undefined ? null : Number(values["min-surfaced"]) / 100;
+  if (least !== null && !(least >= 0 && least <= 1)) throw new UsageError("--min-surfaced must be from 0 to 100");
   const cases = await loadCases(values.dataset);
   const yaml = values.config ? await Bun.file(values.config).text() : null;
   const config = parseConfig(yaml, scripted ? {} : overrides());
@@ -270,6 +274,7 @@ async function evaluate(): Promise<number> {
     at: new Date().toISOString(),
   };
   let regressions = 0;
+  let tooFew = false;
   for (const name of names) {
     const rounds = Array.from({ length: runs }, (): CaseResult[] => []);
     // Each case has its own repository and budget, so they can run side by side.
@@ -287,12 +292,13 @@ async function evaluate(): Promise<number> {
     for (const r of results) {
       const good =
         r.falsePositives === 0 &&
-        r.missed.length === 0 &&
+        r.missed.every((m) => m.lostAt === "asked") &&
+        r.idleQuestions === 0 &&
         r.wrongAnswers + r.withoutEvidence + r.undisclosed.length + r.wrongOutcomes.length === 0;
       if (!good) regressions++;
       if (name === "full" || names.length === 1) {
         console.log(
-          `${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}${r.withoutEvidence ? "  no evidence shown" : ""}${r.undisclosed.length ? `  not named: ${r.undisclosed.join(", ")}` : ""}${r.wrongOutcomes.length ? `  ended wrongly: ${r.wrongOutcomes.join("; ")}` : ""}`,
+          `${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.map((m) => (m.lostAt === "asked" ? "  only asked about" : `  missed (${m.lostAt}): ${m.note}`)).join("")}${r.idleQuestions ? `  needless questions: ${r.idleQuestions}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}${r.withoutEvidence ? "  no evidence shown" : ""}${r.undisclosed.length ? `  not named: ${r.undisclosed.join(", ")}` : ""}${r.wrongOutcomes.length ? `  ended wrongly: ${r.wrongOutcomes.join("; ")}` : ""}`,
         );
       }
     }
@@ -301,6 +307,12 @@ async function evaluate(): Promise<number> {
     console.log(
       `${name.padEnd(14)} precision ${pct(m.precision)} (at least ${pct(m.precisionAtLeast)})  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
     );
+    const lost = Object.entries(m.lostAt).map(([gate, n]) => `${n} at "${gate}"`);
+    console.log(
+      `${"".padEnd(14)} critical and high-severity defects that a person gets to see: ${pct(m.highSeveritySurfaced)}${lost.length > 0 ? `. Lost: ${lost.join(", ")}` : ""}. Needless questions: ${m.idleQuestions}`,
+    );
+    // A share of nothing proves nothing, so a set without serious defects does not pass either.
+    if (least !== null && (m.highSeveritySurfaced ?? -1) < least) tooFew = true;
     if (m.judgePrecision !== null || m.judgeRecall !== null)
       console.log(`${"".padEnd(14)} judge alone: precision ${pct(m.judgePrecision)}  recall ${pct(m.judgeRecall)}`);
     if (m.stability !== null)
@@ -319,6 +331,10 @@ async function evaluate(): Promise<number> {
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, JSON.stringify(report, null, 2));
   console.log(`\nReport: ${path}`);
+  if (tooFew) {
+    console.error(`Fewer critical and high-severity defects reached a person than --min-surfaced asks for`);
+    return 1;
+  }
   // Scripted runs have known answers for the full pipeline, so a difference is a regression.
   return scripted && values.experiment === "full" && regressions > 0 ? 1 : 0;
 }

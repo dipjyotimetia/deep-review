@@ -3,6 +3,7 @@ import type { FindingRecord, ReviewSnapshot, ReviewStatus, Severity } from "../c
 import type { Coverage } from "../orchestrator/coverage.ts";
 import type { PipelineResult } from "../orchestrator/pipeline.ts";
 import type { Feedback } from "../github/metadata.ts";
+import type { Gate } from "../policy/gate.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { Telemetry } from "./telemetry.ts";
 
@@ -14,6 +15,8 @@ export interface ReviewReport {
   engineVersion: string;
   status: ReviewStatus;
   statusReasons: string[];
+  /** Whether the action lets this pull request pass. Null for local reviews. */
+  gate: Gate | null;
   snapshot: ReviewSnapshot | null;
   startedAt: string;
   durationMs: number;
@@ -29,6 +32,8 @@ export interface ReviewReport {
     duplicates: number;
     alreadyReported: number;
     published: number;
+    /** Serious findings that the judges could not settle, published as questions. */
+    unconfirmed: number;
     overflow: number;
     /** Earlier findings that this review found fixed. */
     fixed: number;
@@ -53,6 +58,7 @@ export function buildReport(
   result: PipelineResult | null = null,
   feedback: Feedback | null = null,
   closedByReply = 0,
+  gate: Gate | null = null,
 ): ReviewReport {
   const durationMs = Date.now() - telemetry.startedAt;
   const costMicros = (result?.budget.spentMicros ?? 0) - telemetry.subscriptionMicros;
@@ -63,6 +69,7 @@ export function buildReport(
     engineVersion: ENGINE_VERSION,
     status,
     statusReasons: reasons,
+    gate,
     snapshot,
     startedAt: new Date(telemetry.startedAt).toISOString(),
     durationMs,
@@ -76,6 +83,7 @@ export function buildReport(
       duplicates: count((r) => r.outcome === "duplicate" && r.gate !== "already-reported"),
       alreadyReported: count((r) => r.gate === "already-reported"),
       published,
+      unconfirmed: result.questions.length,
       overflow: result.overflow.length,
       fixed: result.fixed.length,
       closedByReply,

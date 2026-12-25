@@ -1,3 +1,5 @@
+const SECOND_LOOKS_PER_ESCALATION = 3;
+
 export type Phase = "discovery" | "judgement";
 
 export interface BudgetLimits {
@@ -45,6 +47,7 @@ export class BudgetController {
   private calls = 0;
   private active = 0;
   private escalations = 0;
+  private secondLooks = 0;
   private overruns = 0;
   private refused = 0;
   private readonly live = new Set<Reservation>();
@@ -107,6 +110,16 @@ export class BudgetController {
     return true;
   }
 
+  /**
+   * For findings that one judge turned down. They have a limit of their own, so that they do not use up the other. It
+   * is higher, because the small model proposes more that is wrong than right.
+   */
+  trySecondLook(): boolean {
+    if (this.secondLooks >= this.limits.maxEscalations * SECOND_LOOKS_PER_ESCALATION) return false;
+    this.secondLooks++;
+    return true;
+  }
+
   get state() {
     return {
       limitMicros: this.limits.maxCostMicros,
@@ -115,6 +128,7 @@ export class BudgetController {
       unreconciledMicros: this.unreconciled,
       calls: this.calls,
       escalations: this.escalations,
+      secondLooks: this.secondLooks,
       /** Requests that cost more than their reservation. Anything but 0 is a bug in the estimate. */
       reservationOverruns: this.overruns,
       refusedRequests: this.refused,

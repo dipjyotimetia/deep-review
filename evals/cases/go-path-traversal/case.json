@@ -1,0 +1,42 @@
+{
+  "description": "Join resolves \"..\", so a name from the request reaches any file.",
+  "tags": [
+    "go",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Download files",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "files.go",
+      "side": "RIGHT",
+      "lines": [
+        16,
+        16
+      ],
+      "severity": "critical",
+      "note": "Any file on the server can be read."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "The name can lead out of the upload directory",
+      "claim": "Join cleans \"../\" but does not keep the result inside root.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "files.go",
+        "quote": "\tpath := filepath.Join(root, r.URL.Query().Get(\"name\"))"
+      },
+      "verdict": {
+        "verified_severity": "critical"
+      },
+      "symbols": [
+        "Download"
+      ],
+      "outcome": "published"
+    }
+  ]
+}

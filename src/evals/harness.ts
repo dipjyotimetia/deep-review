@@ -2,7 +2,7 @@ import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/v4";
-import { CATEGORIES } from "../contracts.ts";
+import { CATEGORIES, type ApprovedFinding } from "../contracts.ts";
 import { configDigest } from "../config/load.ts";
 import type { Config } from "../config/schema.ts";
 import { GitRepo } from "../git/repo.ts";
@@ -170,7 +170,10 @@ export interface CaseResult {
   status: PipelineResult["status"];
   truePositives: number;
   falsePositives: number;
-  missed: { severity: string; note: string }[];
+  /** Defects without a verified comment, and how far the review got with them. */
+  missed: { severity: string; note: string; lostAt: string }[];
+  /** Unconfirmed findings at no reference defect. */
+  idleQuestions: number;
   defects: number;
   highSeverityDefects: number;
   /** Published findings that point at nothing real. Only possible with verification turned off. */
@@ -261,6 +264,9 @@ function earlier({ earlier: e }: EvalCase, head: string): Partial<Parameters<typ
 const TOLERANCE = 2;
 const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
 
+const near = (line: number, [from, to]: readonly [number, number]): boolean =>
+  line >= from - TOLERANCE && line <= to + TOLERANCE;
+
 const isAt = (r: PipelineResult["records"][number], defects: EvalCase["defects"]): boolean =>
   defects.some(
     (d) =>
@@ -280,6 +286,19 @@ function scoreJudge(c: EvalCase, result: PipelineResult, missed: EvalCase["defec
   return out;
 }
 
+/** Everything that a person gets to see: verified findings, then unconfirmed ones. */
+const commentsOf = (result: PipelineResult): ApprovedFinding[] =>
+  [...result.publish, ...result.overflow, ...result.questions].toSorted(
+    (a, b) => Number(a.doubt !== undefined) - Number(b.doubt !== undefined),
+  );
+
+/** The gate that stopped the finding that got furthest. A better judge does not help with what nobody proposed. */
+function lostAt(d: EvalCase["defects"][number], result: PipelineResult): string {
+  if (!d.lines) return "unknown";
+  const gates = result.records.filter((r) => isAt(r, [d])).map((r) => r.gate || r.outcome);
+  return gates.at(-1) ?? "not proposed";
+}
+
 /** Which comment describes which defect, for the defects that have no position. */
 async function described(
   c: EvalCase,
@@ -288,7 +307,7 @@ async function described(
   signal: AbortSignal,
 ): Promise<Map<number, number>> {
   const loose = c.defects.flatMap((d, i) => (d.lines ? [] : [i]));
-  const comments = [...result.publish, ...result.overflow].map((f) => `${f.title}\n${f.claim}\n${f.triggerCondition}`);
+  const comments = commentsOf(result).map((f) => `${f.title}\n${f.claim}\n${f.triggerCondition}`);
   const pairs = await matcher(
     comments,
     loose.map((i) => c.defects[i]!.note),
@@ -305,7 +324,10 @@ function score(
   const open = [...c.defects];
   const evidence = evidenceView(result.records);
   const published: CaseResult["published"] = [];
-  for (const [i, f] of [...result.publish, ...result.overflow].entries()) {
+  const askedAbout = new Set<EvalCase["defects"][number]>();
+  let idleQuestions = 0;
+  // Verified findings come first, so a question about the same defect adds nothing.
+  for (const [i, f] of commentsOf(result).entries()) {
     const at = open.findIndex((d) =>
       !d.lines
         ? d === c.defects[pairs.get(i) ?? -1]
@@ -314,6 +336,12 @@ function score(
           f.anchor.line >= d.lines[0] - TOLERANCE &&
           f.anchor.line <= d.lines[1] + TOLERANCE,
     );
+    if (f.doubt !== undefined) {
+      if (at >= 0) askedAbout.add(open[at]!);
+      else if (!c.defects.some((d) => d.lines && d.path === f.anchor.path && near(f.anchor.line, d.lines)))
+        idleQuestions++;
+      continue;
+    }
     if (at >= 0) open.splice(at, 1);
     published.push({ title: f.title, location: `${f.anchor.path}:${f.anchor.line}`, matched: at >= 0 });
   }
@@ -325,13 +353,17 @@ function score(
     falsePositives: published.filter((p) => !p.matched).length,
     wrongAnswers: c.earlier && result.answers[0]?.withdrawn !== c.earlier.withdrawn ? 1 : 0,
     judge: scoreJudge(c, result, open),
-    missed: open.map((d) => ({ severity: d.severity, note: d.note })),
+    missed: open.map((d) => ({
+      severity: d.severity,
+      note: d.note,
+      lostAt: askedAbout.has(d) ? "asked" : lostAt(d, result),
+    })),
+    idleQuestions,
     defects: c.defects.length,
     highSeverityDefects: c.defects.filter((d) => isHigh(d.severity)).length,
-    invalidReferences: [...result.publish, ...result.overflow].filter((f) => f.anchor.line === 0).length,
-    withoutEvidence: [...result.publish, ...result.overflow].filter(
-      (f) => !f.verdict.supporting_evidence_ids.some((id) => evidence(id)),
-    ).length,
+    invalidReferences: commentsOf(result).filter((f) => f.anchor.line === 0).length,
+    withoutEvidence: commentsOf(result).filter((f) => !f.verdict.supporting_evidence_ids.some((id) => evidence(id)))
+      .length,
     undisclosed: c.unread.filter((path) => !result.coverage.skipped.some((s) => s.check && s.path === path)),
     scored: c.defects.some((d) => !d.lines)
       ? []
@@ -355,6 +387,14 @@ export interface Metrics {
   precisionAtLeast: number | null;
   recall: number | null;
   highSeverityRecall: number | null;
+  /**
+   * The same, but an unconfirmed finding counts too, because a person gets to see it. This is the number that says
+   * how much slips through.
+   */
+  highSeveritySurfaced: number | null;
+  /** Where the critical and high-severity defects that nobody got to see were lost, by number. */
+  lostAt: Record<string, number>;
+  idleQuestions: number;
   f05: number | null;
   cleanWithoutFindings: number | null;
   /** Of what the judge accepted, how much was at a reference defect. */
@@ -430,6 +470,7 @@ export function summarise(results: CaseResult[]): Metrics {
   );
   const high = sum((r) => r.highSeverityDefects);
   const missedHigh = sum((r) => r.missed.filter((m) => isHigh(m.severity)).length);
+  const slipped = results.flatMap((r) => r.missed).filter((m) => isHigh(m.severity) && m.lostAt !== "asked");
   const clean = results.filter((r) => r.clean);
   return {
     cases: results.length,
@@ -437,6 +478,9 @@ export function summarise(results: CaseResult[]): Metrics {
     precisionAtLeast: lowerBound(tp, tp + sum((r) => r.falsePositives)),
     recall,
     highSeverityRecall: ratio(high - missedHigh, high),
+    highSeveritySurfaced: ratio(high - slipped.length, high),
+    lostAt: Object.fromEntries([...Map.groupBy(slipped, (m) => m.lostAt)].map(([gate, all]) => [gate, all.length])),
+    idleQuestions: sum((r) => r.idleQuestions),
     f05:
       precision === null || recall === null
         ? null

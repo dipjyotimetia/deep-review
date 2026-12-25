@@ -1,6 +1,6 @@
 import type { Config } from "../config/schema.ts";
 import type { Candidate, ChangeUnit, VerifiedCandidate } from "../contracts.ts";
-import { SEVERITY_RANK } from "../contracts.ts";
+import { isSerious, SEVERITY_RANK } from "../contracts.ts";
 import { resolveAnchor } from "../diff/anchor.ts";
 import type { FileDiff } from "../diff/parser.ts";
 import type { Retriever } from "../retrieval/retriever.ts";
@@ -37,9 +37,14 @@ export async function verifyStructure(c: Candidate, ctx: VerifierContext): Promi
   if (!unit || !file) return fail("file", "the finding does not belong to a changed file");
 
   const shown = ctx.shown.get(c.unitId);
+  const evidenceIds: string[] = [];
   for (const id of c.evidenceIds) {
-    if (!ctx.store.get(id) || !shown?.has(id))
+    if (!ctx.store.get(id) || !shown?.has(id)) {
+      // One wrong reference among several does not make a serious defect go away. Without a real place, it does.
+      if (isSerious(c) && id !== c.anchorEvidenceId) continue;
       return fail("evidence", `cites ${safeId(id)}, which was not in the evidence`);
+    }
+    evidenceIds.push(id);
     if (!(await ctx.store.verify(id))) return fail("evidence", `${id} no longer matches the commit`);
   }
 
@@ -47,15 +52,22 @@ export async function verifyStructure(c: Candidate, ctx: VerifierContext): Promi
   const anchored = resolveAnchor(c.anchorQuote, evidence, unit, file, ctx.store.display);
   if (!anchored.ok) return fail("anchor", anchored.reason);
 
+  const symbols: string[] = [];
+  const unknownNames: string[] = [];
   for (const symbol of c.symbols.slice(0, 20)) {
-    if (!(await ctx.retriever.exists(symbol)))
-      return fail("symbol", `names a symbol that does not exist in either revision`);
+    if (await ctx.retriever.exists(symbol)) symbols.push(symbol);
+    // "Nothing calls requireOwner" names what is missing. The judge is told, and decides.
+    else if (isSerious(c)) unknownNames.push(symbol);
+    else return fail("symbol", `names a symbol that does not exist in either revision`);
   }
 
   return {
     ok: true,
     finding: {
       ...c,
+      evidenceIds,
+      symbols,
+      ...(unknownNames.length > 0 ? { unknownNames } : {}),
       anchor: anchored.anchor,
       symbol: unit.symbol,
       priority: priority(c, unit),

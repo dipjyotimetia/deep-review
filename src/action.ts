@@ -94,6 +94,7 @@ async function main(): Promise<void> {
   await Bun.write(reportPath, JSON.stringify(report, null, 2));
   setOutput("status", report.status);
   setOutput("findings", report.findings?.published ?? 0);
+  setOutput("gate", report.status !== "failed" && report.gate?.passed !== false ? "passed" : "failed");
   setOutput("cost-usd", (report.costMicros / 1_000_000).toFixed(6));
   setOutput("report-path", reportPath);
   const sarifPath = sarif ? join(env("RUNNER_TEMP") || ".", "deep-review.sarif") : "";
@@ -116,12 +117,15 @@ async function main(): Promise<void> {
   if (report.status === "skipped") notice(`Review skipped: ${reasons}`);
   if (report.status === "failed") fail(`Review failed: ${reasons}`);
   else if (report.status === "partial") logLine(`Review incomplete: ${reasons}`, "warn");
+  if (report.status !== "failed" && report.gate?.passed === false)
+    fail(`Deep Review does not let this pass: ${report.gate.reasons.join("; ")}`);
 }
 
 try {
   await main();
 } catch (error) {
   setOutput("status", "failed");
+  setOutput("gate", "failed");
   fail(error);
 }
 // Timers and sockets of aborted requests must not keep a billed runner alive.

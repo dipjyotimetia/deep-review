@@ -4,6 +4,9 @@ export interface PullRequest {
   number: number;
   title: string;
   body: string;
+  author: string;
+  /** Owns the repository, belongs to its organisation or was invited to it. */
+  authorTrusted: boolean;
   state: "open" | "closed";
   draft: boolean;
   baseRef: string;
@@ -36,6 +39,7 @@ export interface ReviewThread {
   /** The comment that started it. */
   commentId: number;
   resolved: boolean;
+  resolvedBy?: string | undefined;
 }
 
 export interface InlineComment {

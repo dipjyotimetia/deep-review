@@ -4,6 +4,7 @@ import { BudgetExhausted, type BudgetController } from "../budget/controller.ts"
 import type { Config } from "../config/schema.ts";
 import {
   CounterexampleSchema,
+  isSerious,
   JudgementsSchema,
   SEVERITY_RANK,
   VerdictFirstSchema,
@@ -12,6 +13,7 @@ import {
   type EvidenceLevel,
   type JudgedFinding,
   type Lookup,
+  type Severity,
   type Verdict,
   type VerifiedCandidate,
 } from "../contracts.ts";
@@ -46,6 +48,7 @@ export interface JudgeContext {
 export interface Related {
   id: string;
   text: string;
+  severity?: Severity | undefined;
 }
 
 export interface JudgeCase {
@@ -56,7 +59,16 @@ export interface JudgeCase {
 
 export type Adjudication =
   | { outcome: "accepted"; finding: JudgedFinding }
-  | { outcome: "rejected" | "abstained" | "duplicate"; gate: string; reason: string; finding: JudgedFinding | null }
+  | {
+      outcome: "rejected" | "abstained" | "duplicate";
+      gate: string;
+      reason: string;
+      finding: JudgedFinding | null;
+      /** Nobody disproved it. This is what the judge said who believed in it most. */
+      unsettled?: JudgedFinding;
+      /** A serious finding that one judge alone turned down, because a second look was not possible. */
+      onceOnly?: boolean;
+    }
   /** No judgement was possible. That says nothing about the finding. */
   | { outcome: "interrupted"; error: unknown };
 
@@ -65,7 +77,7 @@ type Judged = Verdict & { duplicateOf: string };
 /**
  * Tries to disprove findings about the same code. The number of model calls is bounded: one challenge for each
  * serious finding, one judgement for all, one more for each round of lookups, one repeat for findings that the
- * judge left out, and one second opinion for each critical finding.
+ * judge left out, and one second opinion for each critical finding and for each serious one that was turned down.
  */
 export async function adjudicate(cases: JudgeCase[], ctx: JudgeContext): Promise<Adjudication[]> {
   const { config } = ctx;
@@ -125,13 +137,21 @@ export async function adjudicate(cases: JudgeCase[], ctx: JudgeContext): Promise
       });
       continue;
     }
-    const twin = c.related.find((r) => r.id === verdict.duplicateOf);
-    const other = cases.find(
-      (o) =>
+    // Being called the same as something harmless must not make something serious disappear.
+    const covers = (severity: Severity | undefined) =>
+      !isSerious(c.candidate) ||
+      severity === undefined ||
+      SEVERITY_RANK[severity] >= SEVERITY_RANK[c.candidate.severity];
+    const twin = c.related.find((r) => r.id === verdict.duplicateOf && covers(r.severity));
+    const other = cases.find((o) => {
+      const result = results.get(o);
+      return (
         o !== c &&
-        results.get(o)?.outcome === "accepted" &&
-        (o.candidate.id === verdict.duplicateOf || verdicts.get(o)?.duplicateOf === c.candidate.id),
-    );
+        result?.outcome === "accepted" &&
+        (o.candidate.id === verdict.duplicateOf || verdicts.get(o)?.duplicateOf === c.candidate.id) &&
+        covers(result.finding.verdict.verified_severity)
+      );
+    });
     if (twin || other) {
       const reason = twin ? "already reported, in other words" : "describes the same root cause as another finding";
       results.set(c, { outcome: "duplicate", gate: twin ? "already-reported" : "judge", reason, finding: null });
@@ -159,12 +179,41 @@ async function decide(c: JudgeCase, first: Judged, evidence: Evidence[], ctx: Ju
     evidenceLevel: evidenceLevel(v),
   });
 
-  if (first.verdict !== "accept") {
+  if (first.verdict === "abstain") {
     return {
-      outcome: first.verdict === "reject" ? "rejected" : "abstained",
+      outcome: "abstained",
       gate: "judge",
       reason: first.decision_reason,
       finding: finish(first),
+      unsettled: finish(first),
+    };
+  }
+  if (first.verdict === "reject") {
+    const no = { outcome: "rejected" as const, gate: "judge", reason: first.decision_reason, finding: finish(first) };
+    if (!config.verification["second-look"] || !isSerious(c.candidate)) return no;
+    // One model alone changes its mind from run to run, mostly towards "false positive".
+    const second = ctx.budget.trySecondLook()
+      ? await judge([c], evidence, new Map(), [], true, "second-judge", ctx).then(
+          (verdicts) => verdicts.get(c),
+          () => undefined,
+        )
+      : undefined;
+    // Then a person has the second look.
+    if (!second)
+      return {
+        ...no,
+        reason: `one model turned it down and a second look was not possible. Against it: ${first.decision_reason}`,
+        unsettled: finish(first),
+        onceOnly: true,
+      };
+    judges.push(name(config.models.escalation));
+    if (second.verdict !== "accept") return { ...no, finding: finish(first) };
+    return {
+      outcome: "abstained",
+      gate: "second-look",
+      reason: `the judges disagree. Against it: ${first.decision_reason}`,
+      finding: finish(first),
+      unsettled: finish(second),
     };
   }
   const threshold = { off: 99, critical: SEVERITY_RANK.critical, "high-and-critical": SEVERITY_RANK.high }[
@@ -177,6 +226,7 @@ async function decide(c: JudgeCase, first: Judged, evidence: Evidence[], ctx: Ju
       gate: "second-judge",
       reason: "a second opinion is required and the escalation limit was reached",
       finding: finish(first),
+      unsettled: finish(first),
     };
   }
   // Alone and without the challenges, so that it does not follow the path of the first judge.
@@ -186,8 +236,9 @@ async function decide(c: JudgeCase, first: Judged, evidence: Evidence[], ctx: Ju
     return {
       outcome: "abstained",
       gate: "second-judge",
-      reason: `the judges disagree: ${second?.decision_reason ?? "no verdict"}`,
+      reason: `the judges disagree. Against it: ${second?.decision_reason ?? "the second one gave no verdict"}`,
       finding: finish(second ?? first),
+      unsettled: finish(first),
     };
   }
   return { outcome: "accepted", finding: finish({ ...mostCautious(first, second), duplicateOf: "" }) };
@@ -250,6 +301,7 @@ const describe = (c: VerifiedCandidate): string =>
     `Anchored at: ${c.anchorEvidenceId}, line ${c.anchor.line} (${c.anchor.side === "RIGHT" ? "added" : "removed"})`,
     `Cited evidence: ${c.evidenceIds.join(", ")}`,
     `Stated assumptions: ${c.assumptions.length ? c.assumptions.join("; ") : "none"}`,
+    ...(c.unknownNames?.length ? [`Names that are nowhere in this repository: ${c.unknownNames.join(", ")}`] : []),
     `Proposed fix: ${c.remediation}`,
   ]
     // One line for each field, so that its text cannot pass for the start of another finding.

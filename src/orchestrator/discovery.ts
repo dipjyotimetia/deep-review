@@ -1,3 +1,4 @@
+import { isTestPath } from "../analysis/languages.ts";
 import type { Candidate, Category, ChangeUnit } from "../contracts.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
@@ -37,12 +38,16 @@ export interface Discovery {
   reviewed: Set<string>;
   /** Units for which something that was planned did not happen. */
   unfinished: Set<string>;
+  /** Units that the strong model read as well. */
+  readTwice: Set<string>;
 }
 
 interface Call {
   pkg: WorkPackage;
   categories: Category[];
   role: "generator" | "direct-reviewer" | "overview";
+  /** Done with what is left. Without it, the review is still complete. */
+  extra?: boolean;
 }
 
 export async function discover(args: DiscoveryArgs): Promise<Discovery> {
@@ -52,6 +57,7 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
   const packages = packageUnits(units, bundles, maxTokens);
   const calls: Call[] = [];
   const pending = new Map<string, number>();
+  const extras: Call[] = [];
   const plan = (pkg: WorkPackage, categories: Category[], role: Call["role"]) => {
     calls.push({ pkg, categories, role });
     if (role === features.discovery) for (const u of pkg.units) pending.set(u.id, (pending.get(u.id) ?? 0) + 1);
@@ -66,8 +72,8 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
     const passes = planPasses(pkg, config);
     for (const categories of passes) plan(pkg, categories, features.discovery);
     // The strong model reads high-risk code itself. Otherwise a defect the cheap one misses would never reach the judge.
-    const direct = features.directReview && features.discovery === "generator" && pkg.highRisk;
-    if (direct && passes.length > 0) plan(pkg, passes.flat(), "direct-reviewer");
+    const direct = features.directReview && features.discovery === "generator" && passes.length > 0;
+    if (direct && pkg.highRisk) plan(pkg, passes.flat(), "direct-reviewer");
     if (i > 0 || !features.overview) continue;
     // Nobody who reads one package can see that it contradicts another.
     const overview =
@@ -84,6 +90,19 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
     plan(overview, categories, "overview");
   }
 
+  // No word gives away a check that is missing, so with money left the strong model reads the rest as well. It gets
+  // the changes alone, many to a call: the small one has seen them with their context, and the judge can ask for more.
+  if (features.directReview && features.discovery === "generator" && config.review["strong-reader"] === "all") {
+    const rest = packages.filter((p) => !p.highRisk).flatMap((p) => p.units.filter((u) => !isTestPath(u.path)));
+    const alone = new Map([...bundles].map(([id, b]) => [id, { ...b, context: [] }]));
+    for (const pkg of packageUnits(rest, alone, maxTokens)) {
+      const categories = planPasses(pkg, config).flat();
+      if (categories.length === 0) continue;
+      show(pkg);
+      extras.push({ pkg, categories, role: "direct-reviewer", extra: true });
+    }
+  }
+
   const limit = features.judge
     ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE))
     : config.budget["max-model-calls"];
@@ -95,48 +114,63 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
 
   const reviewed = new Set<string>(units.filter((u) => !pending.has(u.id)).map((u) => u.id));
   const unfinished = new Set<string>(calls.slice(limit).flatMap((c) => c.pkg.units.map((u) => u.id)));
+  allowed.push(...extras.slice(0, limit - allowed.length));
+  const readTwice = new Set<string>();
   let succeeded = 0;
   // Collected in plan order, so that the same replies always give the same finding IDs.
   const results: Omit<Candidate, "id">[][] = allowed.map(() => []);
+  const passesOver = new Map(
+    [...Map.groupBy(allowed, (c) => c.pkg)].map(([pkg, own]) => [
+      pkg,
+      own.filter((c) => c.role === features.discovery).length,
+    ]),
+  );
   // Passes over one package share the start of their prompt. The first one has to finish before the others can read
-  // it from the cache.
-  const chains = [...Map.groupBy(allowed.entries(), ([, c]) => `${packages.indexOf(c.pkg)} ${c.role}`).values()];
-  await pool(chains, config.budget["max-concurrency"], async (chain) => {
-    for (const [i, call] of chain) {
-      const model = call.role === "overview" ? "generator" : call.role;
-      const ctx: GenerationContext = {
-        gateway: args.gateway,
-        renderer: args.renderer,
-        config,
-        rulesText: input.rulesText,
-        pullRequest: input.pullRequest,
-        cacheSystem: allowed.filter((c) => (c.role === "overview" ? "generator" : c.role) === model).length >= 3,
-        cachePackage: chain.length > 1,
-      };
-      try {
-        results[i] =
-          call.role === "overview"
-            ? await compareChanges(call.pkg, call.categories, ctx)
-            : await generateFindings(call.pkg, call.categories, call.role, ctx);
-        succeeded++;
-        // A missing second look makes the review partial, but the code was still reviewed.
-        if (call.role !== features.discovery) continue;
+  // it from the cache, and then they go together.
+  const chains = Map.groupBy(allowed.entries(), ([, c]) => c.pkg)
+    .values()
+    .flatMap((own) => Map.groupBy(own, ([, c]) => c.role).values());
+  await pool([...chains], config.budget["max-concurrency"], async ([first, ...others]) => {
+    const [i, call] = first!;
+    const model = call.role === "overview" ? "generator" : call.role;
+    const ctx: GenerationContext = {
+      gateway: args.gateway,
+      renderer: args.renderer,
+      config,
+      rulesText: input.rulesText,
+      pullRequest: input.pullRequest,
+      cacheSystem: allowed.filter((c) => (c.role === "overview" ? "generator" : c.role) === model).length >= 3,
+      cachePackage: passesOver.get(call.pkg)! > 1 && call.role === features.discovery,
+    };
+    try {
+      results[i] =
+        call.role === "overview"
+          ? await compareChanges(call.pkg, call.categories, ctx)
+          : await generateFindings(call.pkg, call.categories, call.role, ctx);
+      succeeded++;
+      if (call.role === "direct-reviewer") for (const u of call.pkg.units) readTwice.add(u.id);
+      // A missing second look makes the review partial, but the code was still reviewed.
+      if (call.role === features.discovery) {
         for (const u of call.pkg.units) {
           const left = pending.get(u.id)! - 1;
           pending.set(u.id, left);
           if (left === 0) reviewed.add(u.id);
         }
-      } catch (error) {
-        const what = {
-          generator: "part of the change",
-          "direct-reviewer": "a direct review of high-risk code",
-          overview: "the comparison between files",
-        }[call.role];
-        partial.add(`${what} was not completed: ${interruption(error, input.signal)}`);
+      }
+    } catch (error) {
+      const why = interruption(error, input.signal);
+      const what = {
+        generator: "part of the change",
+        "direct-reviewer": "a direct review of high-risk code",
+        overview: "the comparison between files",
+      }[call.role];
+      if (!call.extra) {
+        partial.add(`${what} was not completed: ${why}`);
         for (const u of call.pkg.units) unfinished.add(u.id);
       }
     }
+    return others.map((o) => [o]);
   });
   for (const found of results) args.collect(found);
-  return { planned: calls.length, succeeded, reviewed, unfinished };
+  return { planned: calls.length, succeeded, reviewed, unfinished, readTwice };
 }

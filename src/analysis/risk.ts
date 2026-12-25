@@ -188,6 +188,13 @@ const RULES: RiskRule[] = [
     pattern: /^\.github\/(workflows|actions)\//,
   },
   {
+    factor: "settings of this review",
+    score: 65,
+    categories: ["security"],
+    on: "path",
+    pattern: /^\.github\/ai-review\.ya?ml$/,
+  },
+  {
     factor: "durable workflow code",
     score: 65,
     categories: ["reliability", "correctness"],
@@ -230,7 +237,28 @@ const RULES: RiskRule[] = [
  */
 const ALWAYS: Category[] = ["correctness", "security", "reliability"];
 
-const isComment = (line: string): boolean => /^\s*(\/\/|#(?!\[)|\*|\/\*|--\s)/.test(line);
+const HASH = new Set(["python", "ruby", "shell", "yaml", "toml", "terraform", "dockerfile", "graphql", "php"]);
+const SLASHES = new Set(
+  "go typescript tsx javascript java rust c cpp csharp kotlin swift scala php protobuf terraform gomod".split(" "),
+);
+/** Comments that change what a compiler, a linter or a scanner does. */
+const DIRECTIVE =
+  /^\s*(#!|\/\/go:|\/\/ ?\+build)|@ts-|eslint-|biome-|nosec|noqa|nolint|nosonar|nosemgrep|type:\s*ignore|pragma|syntax=/i;
+
+/**
+ * Lines that no model has to read. "*p = 0" writes through a pointer and "#admin = true" sets a private field, so
+ * what counts as a comment depends on the language. When in doubt it is code, because asking costs next to nothing.
+ */
+export function isComment(line: string, language: string): boolean {
+  if (DIRECTIVE.test(line)) return false;
+  if (/^\s*#(?!\[)/.test(line)) return HASH.has(language);
+  if (/^\s*--(\s|$)/.test(line)) return language === "sql";
+  if (/^\s*\/\//.test(line)) return SLASHES.has(language);
+  if (!SLASHES.has(language) && language !== "sql" && language !== "css") return false;
+  if (/^\s*\/\*/.test(line)) return !/\*\/\s*\S/.test(line);
+  // The inside of a block comment: an end, a tag, or a sentence without any sign that code would need.
+  return /^\s*\*(\/?\s*$|\s+@\w|\s+[\w'-]+[,.]?\s+[\w'-]+[^;=(){}[\]<>+&|]*$)/.test(line);
+}
 
 export function assessRisk(unit: {
   path: string;
@@ -243,8 +271,8 @@ export function assessRisk(unit: {
   factors: string[];
   categories: Category[];
 } {
-  const added = unit.addedLines.filter((l) => l.trim() && !isComment(l));
-  const removed = unit.removedLines.filter((l) => l.trim() && !isComment(l));
+  const added = unit.addedLines.filter((l) => l.trim() && !isComment(l, unit.language));
+  const removed = unit.removedLines.filter((l) => l.trim() && !isComment(l, unit.language));
   if (added.length + removed.length === 0 || unit.language === "markdown")
     return { score: 0, factors: [], categories: [] };
 

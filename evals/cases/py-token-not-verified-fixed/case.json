@@ -1,0 +1,34 @@
+{
+  "description": "An option of the same call that makes it stricter.",
+  "tags": [
+    "python",
+    "clean",
+    "twin",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Require an expiry date",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Tokens are accepted without a valid signature",
+      "claim": "The options turn the check of the signature off.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "auth.py",
+        "quote": "    claims = jwt.decode(token, key, algorithms=[\"HS256\"], options={\"require\": [\"exp\", \"sub\"]})"
+      },
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "The key and the algorithm are still given, so the signature is checked."
+      },
+      "symbols": [
+        "user_of"
+      ],
+      "outcome": "rejected"
+    }
+  ]
+}

@@ -101,7 +101,12 @@ export class FakeGitHub implements GitHubPort {
   async reviewThreads(): Promise<ReviewThread[]> {
     return this.inline
       .filter((c) => c.replyTo === undefined)
-      .map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
+      .map((c) => ({
+        id: `T${c.id}`,
+        commentId: c.id,
+        resolved: this.resolved.includes(`T${c.id}`),
+        resolvedBy: "dana",
+      }));
   }
   async resolveThread(id: string) {
     if (!this.mayResolve) throw new GitHubError("forbidden", "rejected", null);
@@ -129,6 +134,8 @@ export async function openPullRequest(repo: TestRepo, head: Files, provider: Mod
       number: 7,
       title,
       body: "",
+      author: "dana",
+      authorTrusted: true,
       state: "open",
       draft: false,
       baseRef: "main",

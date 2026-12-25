@@ -53,6 +53,9 @@ outputs:
   findings:
     description: Number of findings published by this run
     value: ${{ steps.review.outputs.findings }}
+  gate:
+    description: passed or failed. The action fails with it, so that a required check blocks the merge. See the gate settings.
+    value: ${{ steps.review.outputs.gate }}
   cost-usd:
     description: Model cost of this run. Usage that a subscription covers is not included.
     value: ${{ steps.review.outputs.cost-usd }}

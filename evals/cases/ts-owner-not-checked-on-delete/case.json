@@ -1,0 +1,47 @@
+{
+  "description": "The reading function checks the owner and the new deleting one does not. The judges do not agree, so a person has to see it.",
+  "tags": [
+    "typescript",
+    "question",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Delete notes",
+    "body": ""
+  },
+  "defects": [
+    {
+      "path": "src/notes.ts",
+      "side": "RIGHT",
+      "lines": [
+        11,
+        11
+      ],
+      "severity": "critical",
+      "note": "Notes of other people can be deleted."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Any user can delete any note",
+      "claim": "The statement does not ask who owns the note, unlike readNote.",
+      "category": "security",
+      "severity": "critical",
+      "anchor": {
+        "path": "src/notes.ts",
+        "quote": "  await db.run(\"DELETE FROM notes WHERE id = ?\", [id]);"
+      },
+      "verdict": {
+        "verified_severity": "critical"
+      },
+      "symbols": [
+        "deleteNote"
+      ],
+      "secondVerdict": {
+        "verdict": "reject",
+        "decision_reason": "A caller may check it."
+      },
+      "outcome": "asked"
+    }
+  ]
+}
