@@ -42,7 +42,7 @@ const MAX_LISTED = 20;
 const MAX_COMMENT = 60_000;
 const listed = (f: ApprovedFinding): string => `- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`;
 
-export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = [], learned: Lesson[] = []): string {
+export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = [], learned: Lesson[] = [], walkthroughUrl: string | null = null): string {
   const { coverage: c, findings } = report;
   const lines: string[] = [`### Deep Review: ${STATUS_TEXT[report.status]}`, ""];
   if (report.statusReasons.length > 0) {
@@ -63,6 +63,7 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
       else lines.push(`<details><summary>${count}</summary>`, "", ...overflow.slice(0, MAX_LISTED).map(listed), ...(overflow.length > MAX_LISTED ? [`- and ${overflow.length - MAX_LISTED} more in the report`] : []), "", "</details>", "");
     }
   }
+  if (walkthroughUrl) lines.push(`New to this change? Start with the [walkthrough](${walkthroughUrl}).`, "");
   if (unattached.length > 0) {
     lines.push("GitHub did not accept a line position for these:", "");
     lines.push(...unattached.map(listed), "");

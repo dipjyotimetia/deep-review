@@ -18,6 +18,9 @@ export interface GrepHit {
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 export const MAX_FILE_BYTES = 512 * 1024;
+/** What git says when the remote answered and does not have the commit. Anything else may work a moment later. */
+const GONE = /not our ref|unadvertised object|couldn't find remote ref|no such remote ref/i;
+const FETCH_ATTEMPTS = 3;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -58,16 +61,22 @@ export class GitRepo {
     }
   }
 
-  /** Best effort: a force-pushed commit may no longer exist on the remote. */
+  /**
+   * Best effort: a force-pushed commit may no longer exist on the remote. A dropped connection is tried again,
+   * because taking it for a missing commit makes the next review pay for everything once more.
+   */
   async tryFetch(sha: string): Promise<boolean> {
     if (!SHA.test(sha)) return false;
     if (await this.has(sha)) return true;
     if (!this.temporary) return false;
-    try {
-      await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
-      return true;
-    } catch {
-      return false;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
+        return true;
+      } catch (error) {
+        if (attempt >= FETCH_ATTEMPTS || this.signal?.aborted || GONE.test((error as Error).message)) return false;
+        await Bun.sleep(500 * 2 ** attempt);
+      }
     }
   }
 

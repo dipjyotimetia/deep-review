@@ -39,6 +39,8 @@ export const CaseSchema = z.object({
     .optional(),
   /** Changed files that nobody can review, and that the summary has to name. */
   unread: z.array(z.string()).default([]),
+  /** Whether the change is one that needs explaining. Without this, nobody is asked, so that it does not add to the cost. */
+  walkthrough: z.boolean().optional(),
   scripted: z.array(z.custom<ScriptedFinding>()).default([]),
 });
 export type CaseFile = z.infer<typeof CaseSchema>;
@@ -171,10 +173,12 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
       signal,
       pullRequest: c.pullRequest,
       ...earlier(c, work.head),
-      features: { ...FULL_PIPELINE, ...setup.features },
+      features: { ...FULL_PIPELINE, walkthrough: c.walkthrough !== undefined, ...setup.features },
     });
+    const walkthrough = await result.explain();
     const durationMs = Date.now() - telemetry.startedAt;
     const wrongOutcomes = provider.name === "scripted" ? c.scripted.filter((f) => f.outcome && !result.records.some((r) => r.title === f.title && r.outcome === f.outcome)).map((f) => f.title) : [];
+    if (provider.name === "scripted" && c.walkthrough !== undefined && (walkthrough !== null) !== c.walkthrough) wrongOutcomes.push(c.walkthrough ? "no walkthrough" : "walkthrough of a change that explains itself");
     return { wrongOutcomes, ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()), durationMs, result };
   } finally {
     await work.dispose();

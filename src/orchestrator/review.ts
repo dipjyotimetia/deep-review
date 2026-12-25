@@ -6,7 +6,7 @@ import { GitRepo } from "../git/repo.ts";
 import { lessons, type Lesson } from "../github/lessons.ts";
 import { feedbackOn, knownFindings, mistakes, previousSummary, type SummaryState } from "../github/metadata.ts";
 import { GitHubError, type GitHubPort, type PullRequest } from "../github/port.ts";
-import { isCurrent, publishFindings, publishFollowUps, publishSummary, type FollowUps, type PublicationResult } from "../github/publisher.ts";
+import { isCurrent, publishFindings, publishFollowUps, publishSummary, publishWalkthrough, type FollowUps, type PublicationResult } from "../github/publisher.ts";
 import { renderSummary } from "../github/render.ts";
 import { responses, type Argument, type Response } from "../github/replies.ts";
 import type { ModelProvider } from "../models/provider.ts";
@@ -20,6 +20,7 @@ import { MissingCredentials, providersOf } from "../models/router.ts";
 import { buildReport, evidenceView, type ReviewReport } from "../telemetry/report.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { ENGINE_VERSION, POLICY_VERSION } from "../version.ts";
+import { renderWalkthrough } from "../walkthrough/render.ts";
 import { runPipeline } from "./pipeline.ts";
 import { readKeys, toState, type Resume } from "./progress.ts";
 
@@ -29,6 +30,8 @@ export interface ReviewOptions {
   github: GitHubPort;
   repository: string;
   gitRemote: string;
+  /** Page of the repository, for links. */
+  webUrl: string;
   gitToken: string | null;
   configPath: string;
   overrides: ConfigOverrides;
@@ -51,7 +54,12 @@ export interface ReviewOutcome {
   sarif: object | null;
   /** For the job that tries to reproduce findings. Null when there is nothing to run. */
   plan: Plan | null;
+  /** Explains the change, as Markdown. Null when there is none. */
+  walkthrough: string | null;
 }
+
+/** For a review that ended without publishing anything. */
+const unpublished = (report: ReviewReport): ReviewOutcome => ({ report, summary: renderSummary(report, null), sarif: null, plan: null, walkthrough: null });
 
 /** Project conventions come from the trusted base commit. A pull request cannot change how it is reviewed. */
 export async function loadRules(repo: GitRepo, sha: string, paths: string[]): Promise<string> {
@@ -75,8 +83,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
   const { github, telemetry, bot } = options;
   const skip = (reason: string): ReviewOutcome => {
     telemetry.log("info", "review skipped", { reason });
-    const report = buildReport("skipped", [reason], telemetry);
-    return { report, summary: renderSummary(report, null), sarif: null, plan: null };
+    return unpublished(buildReport("skipped", [reason], telemetry));
   };
 
   const pr = await telemetry.span("github.fetch_snapshot", () => github.pullRequest());
@@ -126,7 +133,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     for (const sha of [mergeBaseSha, pr.headSha]) {
       if (!(await repo.tryFetch(sha))) throw new Error(`Could not fetch commit ${sha.slice(0, 12)}`);
     }
-    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo);
+    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo, telemetry);
     timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 + settle - (Date.now() - telemetry.startedAt));
 
     const comments = await github.reviewComments();
@@ -167,8 +174,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
 
     if (options.signal.aborted) {
       // A newer run has taken over. Publishing now would only race with it.
-      const report = buildReport("stale", ["the review was cancelled"], telemetry, snapshot, result);
-      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
+      return unpublished(buildReport("stale", ["the review was cancelled"], telemetry, snapshot, result));
     }
 
     const publication: PublicationResult | "stale" = await telemetry.span("github.publish", async () => {
@@ -180,10 +186,12 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       return outcome;
     });
     if (publication === "stale") {
-      const report = buildReport("stale", ["the pull request changed while it was being reviewed"], telemetry, snapshot, result);
-      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
+      return unpublished(buildReport("stale", ["the pull request changed while it was being reviewed"], telemetry, snapshot, result));
     }
 
+    const explanation = await result.explain();
+    const walkthrough = explanation && renderWalkthrough(explanation, snapshot, options.webUrl);
+    const artifact = walkthrough !== null && !options.dryRun ? await telemetry.span("github.publish_walkthrough", () => publishWalkthrough(github, walkthrough, snapshot.headSha, telemetry)) : null;
     const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result, feedback, decided.length + result.answers.filter((a) => a.withdrawn).length);
     const learned = options.dryRun || !config.review["read-replies"] ? [] : await learn(github, pr.number, bot, new Set(decided.map((d) => d.finding.commentId).concat(result.answers.filter((a) => a.withdrawn).map((a) => a.finding.commentId))));
     const summary = renderSummary(
@@ -201,6 +209,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       publication.unattached,
       result.overflow,
       learned,
+      artifact === null ? null : `${options.webUrl}/pull/${pr.number}/artifacts/${artifact}`,
     );
     if (!options.dryRun && config.publication["update-summary"]) await publishSummary(github, summary, bot, options.retryBackoffMs);
     const posted = new Set(publication.posted.map((f) => f.fingerprint));
@@ -221,11 +230,10 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
             memoryMb: reproduction["memory-mb"],
             tests,
           });
-    return { report, summary, sarif: toSarif([...result.publish, ...result.overflow], snapshot.headSha), plan };
+    return { report, summary, sarif: toSarif([...result.publish, ...result.overflow], snapshot.headSha), plan, walkthrough };
   } catch (error) {
     if (error instanceof ConfigError) {
-      const report = buildReport("failed", [error.message], telemetry);
-      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
+      return unpublished(buildReport("failed", [error.message], telemetry));
     }
     throw error;
   } finally {
@@ -251,9 +259,15 @@ function whyNotReviewed(pr: PullRequest, config: Config): string | null {
  * Where to go on. With other settings, or after a rebase, nobody vouches for what was reviewed before. What the
  * judge turned down is still worth knowing then, because it is only used for code that has not changed.
  */
-async function resumeFrom(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo): Promise<Resume | null> {
-  if (!previous || previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion) return null;
-  if (!(await repo.tryFetch(previous.head))) return null;
+async function resumeFrom(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo, telemetry: Telemetry): Promise<Resume | null> {
+  if (!previous) return null;
+  const startOver = (reason: string): null => {
+    telemetry.log("info", "the review starts over", { reason });
+    return null;
+  };
+  if (previous.config !== now.configDigest) return startOver("the settings or conventions changed");
+  if (previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion) return startOver("the last review was made by another version");
+  if (!(await repo.tryFetch(previous.head))) return startOver("the commit of the last review could not be fetched");
   const { head, rejected = [] } = previous;
   if (config.review.mode !== "incremental" || previous.mergeBase !== now.mergeBaseSha) return { head, done: new Set(), rejected };
   // Without a list, everything was finished.

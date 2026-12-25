@@ -13,7 +13,7 @@ Instead of `base/` and `head/`, `case.json` can name a public repository and two
 
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
-`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `unread` names changed files that the summary has to list as not reviewed. A prepared finding can have an `outcome` that it must reach, `asks` for code that the judge must be shown first, and `by: overview` for the pass that compares files. Like a real model, the scripted reviewer only proposes kinds of defects that the prompt asks for.
+`scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models. `rules` holds repository conventions. `walkthrough` says whether the change is one that needs explaining; without it, no walkthrough is asked for. `unread` names changed files that the summary has to list as not reviewed. A prepared finding can have an `outcome` that it must reach, `asks` for code that the judge must be shown first, and `by: overview` for the pass that compares files. Like a real model, the scripted reviewer only proposes kinds of defects that the prompt asks for.
 
 `earlier` holds a comment from an earlier review with a reply, and whether that reply should make the reviewer take it back.
 

@@ -123,7 +123,9 @@ async function reviewLocal(): Promise<number> {
   const repo = await GitRepo.local(process.cwd(), cancelled);
   const [baseSha, headSha] = await Promise.all([repo.resolve(values.base), repo.resolve(values.head)]);
   const yaml = values.config ? await Bun.file(values.config).text() : await repo.read(baseSha, ".github/ai-review.yml");
-  const config = parseConfig(yaml, overrides());
+  const parsed = parseConfig(yaml, overrides());
+  // There is no pull request to attach a walkthrough to.
+  const config: Config = { ...parsed, publication: { ...parsed.publication, walkthrough: "off" } };
   const rulesText = await loadRules(repo, baseSha, config.rules);
   const snapshot: ReviewSnapshot = {
     repositoryId: 0,
@@ -156,10 +158,12 @@ async function reviewRemote(): Promise<number> {
   if (!values.repo || !Number.isInteger(number) || number < 1) throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new UsageError("Set GITHUB_TOKEN");
-  const { report, sarif } = await reviewPullRequest({
+  const webUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}`;
+  const { report, sarif, walkthrough } = await reviewPullRequest({
     github: new GitHubClient(token, values.repo, number, process.env.GITHUB_API_URL),
     repository: values.repo,
-    gitRemote: `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}.git`,
+    gitRemote: `${webUrl}.git`,
+    webUrl,
     gitToken: token,
     configPath: values.config ?? ".github/ai-review.yml",
     overrides: overrides(),
@@ -171,6 +175,7 @@ async function reviewRemote(): Promise<number> {
     createProvider,
   });
   printFindings(report);
+  if (values["dry-run"] && walkthrough) console.log(`\n${walkthrough}`);
   await saveReport(report, sarif);
   return report.status === "failed" ? 1 : 0;
 }

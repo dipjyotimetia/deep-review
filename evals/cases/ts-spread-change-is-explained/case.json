@@ -1,0 +1,14 @@
+{
+  "description": "A clean change that adds one field and carries it through three files. It gets a walkthrough and no comment.",
+  "tags": [
+    "clean",
+    "typescript",
+    "walkthrough"
+  ],
+  "pullRequest": {
+    "title": "Show and filter rows by tag"
+  },
+  "defects": [],
+  "walkthrough": true,
+  "scripted": []
+}

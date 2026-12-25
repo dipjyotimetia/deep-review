@@ -70,7 +70,7 @@ export async function discover(args: DiscoveryArgs): Promise<Discovery> {
 
   const limit = features.judge ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE)) : config.budget["max-model-calls"];
   const allowed = calls.slice(0, limit);
-  if (allowed.length < calls.length) partial.add("the change is larger than the model call limit allows");
+  if (allowed.length < calls.length) partial.add(`the change needs more model calls than budget.max-model-calls allows (${config.budget["max-model-calls"]})`);
 
   const reviewed = new Set<string>(units.filter((u) => !pending.has(u.id)).map((u) => u.id));
   const unfinished = new Set<string>(calls.slice(limit).flatMap((c) => c.pkg.units.map((u) => u.id)));

@@ -1,7 +1,9 @@
 import type { ApprovedFinding, ReviewSnapshot } from "../contracts.ts";
 import type { EvidenceStoreView } from "../telemetry/report.ts";
+import type { Telemetry } from "../telemetry/telemetry.ts";
 import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
 import { safeCode, safeInline } from "../security/text.ts";
+import { ARTIFACT_NAME } from "../walkthrough/render.ts";
 import { knownFindings, markDone, markHeard, previousSummary, type Closed, type KnownFinding } from "./metadata.ts";
 import { GitHubError, type GitHubPort } from "./port.ts";
 import { renderFinding } from "./render.ts";
@@ -146,6 +148,21 @@ export async function publishFollowUps(github: GitHubPort, { fixed, decided, ans
 /** A note that could not be written is tried again by the next review. */
 function ignoreRefusal(error: unknown): void {
   if (!(error instanceof GitHubError)) throw error;
+}
+
+/**
+ * Returns the artifact's number, or null when GitHub did not take it. GitHub Enterprise Server does not have
+ * artifacts, and a preview can change, so the review does not depend on it.
+ */
+export async function publishWalkthrough(github: GitHubPort, body: string, headSha: string, telemetry: Telemetry): Promise<number | null> {
+  try {
+    // Sending it again only adds a version, so there is nothing to reconcile after a timeout.
+    return await github.putArtifact(ARTIFACT_NAME, body, headSha);
+  } catch (error) {
+    ignoreRefusal(error);
+    telemetry.log("warn", "the walkthrough was not published", { reason: (error as GitHubError).message });
+    return null;
+  }
 }
 
 /** One summary comment per pull request, updated in place. */

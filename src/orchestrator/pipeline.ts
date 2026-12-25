@@ -1,6 +1,6 @@
 import { analyseUnit } from "../analysis/static.ts";
 import { analyseTypes } from "../analysis/typed.ts";
-import { BudgetController } from "../budget/controller.ts";
+import { BudgetController, BudgetExhausted } from "../budget/controller.ts";
 import { PriceTable } from "../budget/pricing.ts";
 import type { Config } from "../config/schema.ts";
 import type {
@@ -21,7 +21,7 @@ import { verifyStructure } from "../evidence/verifier.ts";
 import type { GitRepo } from "../git/repo.ts";
 import { batches } from "../judge/batches.ts";
 import { adjudicate, provenFinding, type JudgeCase, type JudgeContext } from "../judge/judge.ts";
-import { ModelGateway } from "../models/gateway.ts";
+import { ModelGateway, ModelUnavailable } from "../models/gateway.ts";
 import type { ModelProvider } from "../models/provider.ts";
 import { applyLimits, applyPolicy, byImportance, fingerprintOf } from "../policy/publication.ts";
 import { cluster, nextFingerprint, sameIssue, sameSpot, type Issue } from "../ranking/dedupe.ts";
@@ -38,6 +38,7 @@ import type { Plan } from "../reproduce/contracts.ts";
 import { writeTests } from "../reproduce/plan.ts";
 import { Retriever, type EvidenceBundle } from "../retrieval/retriever.ts";
 import { EvidenceRenderer } from "../reviewers/prompt.ts";
+import { needsExplaining, writeWalkthrough, type Walkthrough } from "../walkthrough/write.ts";
 import { redactSecrets } from "../security/text.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 
@@ -51,6 +52,8 @@ export interface Features {
   overview: boolean;
   /** The judge writes its verdict before its reasons. Only to measure what the order is worth. */
   verdictFirst: boolean;
+  /** Explain the change to its reviewer, when the configuration wants that too. */
+  walkthrough: boolean;
   /** Model role that makes the first pass. */
   discovery: "generator" | "direct-reviewer";
 }
@@ -62,6 +65,7 @@ export const FULL_PIPELINE: Features = {
   directReview: true,
   overview: true,
   verdictFirst: false,
+  walkthrough: true,
   discovery: "generator",
 };
 
@@ -98,10 +102,15 @@ export interface PipelineResult {
   answers: Answer[];
   /** Tests that could show published findings. */
   tests: Plan["tests"];
+  /**
+   * Writes the walkthrough with what the review left of the budget. Call it after the findings are published, so
+   * that they do not wait for it. Null when the change explains itself, or when there was no money or time left.
+   */
+  explain: () => Promise<Walkthrough | null>;
   records: FindingRecord[];
   coverage: Coverage;
   progress: Progress;
-  budget: BudgetController["state"];
+  readonly budget: BudgetController["state"];
   files: Map<string, FileDiff>;
 }
 
@@ -367,6 +376,31 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   if (budget.state.refusedRequests > 0) telemetry.count("review_budget_exhausted_total");
 
   const nothingWorked = discovery.planned > 0 && discovery.succeeded === 0;
+
+  // --- Walkthrough --------------------------------------------------------
+  const everything = [...units, ...carried];
+  const wanted = features.walkthrough && !nothingWorked && (config.publication.walkthrough === "always" || (config.publication.walkthrough === "auto" && needsExplaining(everything)));
+  const explain = async (): Promise<Walkthrough | null> => {
+    if (!wanted) return null;
+    try {
+      return await telemetry.span("walkthrough.write", async () => {
+        // It describes the whole pull request, also the part that an earlier review finished.
+        await pool(carried, 8, async (unit) => {
+          if (!signal.aborted) bundles.set(unit.id, await retriever.retrieve(unit, false));
+        });
+        const walkthrough = await writeWalkthrough(everything, bundles, { gateway, renderer, config, pullRequest: input.pullRequest });
+        if (!walkthrough) telemetry.log("info", "the change was left without a walkthrough");
+        return walkthrough;
+      });
+    } catch (error) {
+      // The findings are already out, and their summary must follow whatever went wrong here.
+      const expected = signal.aborted || error instanceof BudgetExhausted || error instanceof ModelUnavailable;
+      telemetry.log(expected ? "info" : "warn", "no walkthrough was written", { reason: expected ? interruption(error, signal) : "unexpected error" });
+      return null;
+    }
+  };
+  const { refusedRequests } = budget.state;
+
   return {
     status: nothingWorked ? "failed" : partial.size > 0 ? "partial" : "complete",
     statusReasons: [...partial],
@@ -374,10 +408,14 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     overflow,
     ...rechecks,
     tests,
+    explain,
     records,
     coverage,
-    progress: { carried, finished: new Map(units.filter((u) => !unfinished.has(u.id)).map((u) => [u.id, u.key])), open: unfinished.size, rejected },
-    budget: budget.state,
+    progress: { carried: carried.map((u) => u.key), finished: new Map(units.filter((u) => !unfinished.has(u.id)).map((u) => [u.id, u.key])), open: unfinished.size, rejected },
+    // Explaining comes later and costs money too. When it is refused, the review itself still had enough.
+    get budget() {
+      return { ...budget.state, refusedRequests };
+    },
     files: filesByPath,
   };
 }

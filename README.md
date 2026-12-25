@@ -35,6 +35,8 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
+**Public repositories:** GitHub [blocks `pull_request_target` there by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target), and the run ends with "Startup failure". Either allow the event in an Actions policy, or use `on: pull_request` instead. With `pull_request`, forks and Dependabot get no secrets, so only branches of the repository itself are reviewed, and the workflow file comes from the pull request. [This repository's own workflow](.github/workflows/self-review.yml) does that.
+
 Pin the action to a full commit SHA. Do not add a checkout of the pull request to this job: `pull_request_target` has access to secrets, and Deep Review reads the code as git objects without checking it out.
 
 If you change `security.approval-label`, change the label in the workflow too. After a push, the review waits `review.settle-seconds` (30 by default) for the next one, so that several pushes in a row cost one review.
@@ -98,6 +100,10 @@ Models that are not in the built-in price table need a price under `models.prici
 ## More it can do
 
 **Close what was fixed.** After a push, open findings whose code changed are checked again. Fixed ones get a note in the comment. GitHub only lets the workflow token resolve the thread as well if the job has `contents: write`. That is a lot of permission for a small convenience, so the example above leaves it out.
+
+**Explain the change.** A pull request that is long or spread over several files gets a walkthrough in its [Artifacts tab](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request): what changes, a diagram of how the parts fit together, and where to look in which order, with links to the code. Small changes and changes that explain themselves do not get one. It is one more call to the small model, paid from what the review left of its budget, and every push replaces it with a new version. It is written by a model and not verified like a finding. `publication.walkthrough` can be `auto` (the default), `always` or `off`.
+
+Artifacts are in public preview. To see the tab, turn on "Pull Request Artifacts" under Feature preview in your GitHub profile menu. The permissions above are enough to publish. Where GitHub does not offer artifacts, the review goes on without one.
 
 **Go on where it stopped.** If the budget runs out, the summary says so, and the next run (a push, or "Re-run jobs") only reviews what is left. What the judge turned down is remembered as long as the code stays the same.
 
@@ -169,6 +175,7 @@ bun src/cli.ts config validate
 | Verification | Made-up IDs, quotes, symbols and positions are rejected without a model call. |
 | Judgement | The strong model tries to disprove each finding. Findings about the same code are judged together. The judge can ask for definitions, callers, settings and old code up to twice. Critical findings need a second acceptance. |
 | Policy | Mandatory gates, then a weighted score, then limits per file and per review. |
+| Walkthrough | For changes that need it, the small model explains the change. Places it cites have to be real. |
 | Publication | Existing comments are read before anything is posted, also after a timeout. |
 
 [docs/architecture.md](docs/architecture.md) has the details, and [docs/threat-model.md](docs/threat-model.md) covers security.
@@ -185,8 +192,8 @@ bun src/cli.ts replay --repo ../some-repo --limit 30  # free: is the budget larg
 bun src/cli.ts import --format reviewbench --input ReviewBench --output evals/reviewbench --limit 20
 ```
 
-Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 24 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
+Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 25 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
 
 ## Cost
 
-The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. On 120 commits of four open source projects, with stand-in replies of a realistic size, the default of $0.15 finished 116 and cost $0.04 on average. Real replies can be longer. `replay` tells you the same for your repository. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.
+The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. On 120 commits of four open source projects, with stand-in replies of a realistic size, the default of $0.15 finished 116 and cost $0.04 on average. Real replies can be longer. `replay` tells you the same for your repository. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together: more money alone does not help once the calls run out. About 60% of the calls go to finding defects, and the rest is kept for judging them. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.

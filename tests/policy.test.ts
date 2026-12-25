@@ -98,6 +98,11 @@ describe("untrusted text in comments", () => {
     const out = safeMarkdown("<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test");
     expect(out).not.toMatch(/<|https?:|www\.|@org|#12|\]\(/);
   });
+  test("no link gets through as a definition or inside another one", () => {
+    for (const s of ["[x]: //evil.test\n\n[x]", "> [x]: //evil.test\n\n[x]", "[`x`]: //evil.test\n\n[`x`]", "[a[b]](//evil.test)", "[a [b] c](//evil.test)", "[a\\]b](//evil.test)", "![a[b]](//evil.test)"]) {
+      expect(Bun.markdown.html(safeMarkdown(s))).not.toMatch(/<a |<img/);
+    }
+  });
   test("inline code survives, and backticks cannot smuggle HTML out of it", () => {
     expect(safeMarkdown("Use `a && b<T>` here")).toBe("Use `a && b<T>` here");
     for (const s of ["\\`a` <b> `<img src=x>`", "``<img>``", "`<img>", "```\n<img>\n```"]) {
