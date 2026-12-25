@@ -130,6 +130,32 @@ export class GitRepo {
     return pending;
   }
 
+  /** Loads many files with one git process. `read` then answers from memory. */
+  async preload(sha: string, paths: Iterable<string>): Promise<void> {
+    const tree = await this.tree(sha);
+    const wanted = [...new Set(paths)].flatMap((path) => {
+      const entry = tree.get(path);
+      return entry && entry.size <= MAX_FILE_BYTES && !this.files.has(`${sha}:${path}`) ? [entry] : [];
+    });
+    // Batches stay well under the output limit.
+    for (let i = 0; i < wanted.length; ) {
+      const batch: TreeEntry[] = [];
+      for (let bytes = 0; i < wanted.length && bytes + wanted[i]!.size < MAX_OUTPUT_BYTES / 4; i++) {
+        batch.push(wanted[i]!);
+        bytes += wanted[i]!.size + 100;
+      }
+      const out = await this.runBytes(["cat-file", "--batch"], [0], batch.map((e) => `${e.oid}\n`).join(""));
+      let at = 0;
+      for (const entry of batch) {
+        // "<oid> blob <size>\n<content>\n"
+        const start = out.indexOf(10, at) + 1;
+        const text = out.toString("utf8", start, start + entry.size);
+        at = start + entry.size + 1;
+        this.files.set(`${sha}:${entry.path}`, Promise.resolve(text.includes("\0") ? null : text));
+      }
+    }
+  }
+
   /** Whole-word, literal search for any of the given identifiers. */
   async grep(sha: string, words: string[], maxPerFile = 20): Promise<GrepHit[]> {
     const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
@@ -145,6 +171,10 @@ export class GitRepo {
   }
 
   private async run(args: string[], okCodes: number[] = [0]): Promise<string> {
+    return (await this.runBytes(args, okCodes)).toString("utf8");
+  }
+
+  private async runBytes(args: string[], okCodes: number[], input?: string): Promise<Buffer> {
     const settings: [string, string][] = [
       ["core.quotePath", "false"],
       ["core.hooksPath", "/dev/null"],
@@ -174,20 +204,20 @@ export class GitRepo {
     const proc = Bun.spawn(["git", ...args], {
       cwd: this.dir,
       env,
-      stdin: "ignore",
+      stdin: input === undefined ? "ignore" : Buffer.from(input),
       stdout: "pipe",
       stderr: "pipe",
       maxBuffer: MAX_OUTPUT_BYTES,
       ...(this.signal ? { signal: this.signal } : {}),
     });
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
+      new Response(proc.stdout).arrayBuffer(),
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
     if (!okCodes.includes(code)) {
       throw new GitError(`git ${args[0]} failed (${code}): ${stderr.trim().slice(0, 500) || "output limit or cancellation"}`);
     }
-    return stdout;
+    return Buffer.from(stdout);
   }
 }

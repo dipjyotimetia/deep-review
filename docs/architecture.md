@@ -35,9 +35,9 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Bun and TypeScript.** The bundle in `dist/` is committed, so using the action installs nothing and runs no package scripts. CI checks that it matches the source.
 
-**Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit, and gives the search index for free through `git grep`. The cost is that very large repositories take longer to fetch.
+**Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit. The cost is that very large repositories take longer to fetch.
 
-**Symbol lookup on demand.** Identifiers from the change are searched with `git grep`, and only the files that match are parsed. There is no index of the whole repository. Syntax does not prove a call graph, so results are context for the judge and not facts.
+**Symbol lookup on demand.** An in-memory word index, built from one bulk read of the commit, says which lines use an identifier, and only the files that match are parsed. Large changes ask for thousands of names, and one `git grep` for each took minutes. The index holds at most 32 MB of source, closest to the change first, so context from the far side of a very large repository can be missing. A symbol is only reported as absent after `git grep` has searched everything. Syntax does not prove a call graph, so results are context for the judge and not facts.
 
 **Relevance.** `0.35 symbol + 0.25 dependency + 0.20 BM25 + 0.15 test + 0.05 proximity`. These are starting values.
 

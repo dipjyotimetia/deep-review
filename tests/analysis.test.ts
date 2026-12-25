@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { assessRisk, HIGH_RISK } from "../src/analysis/risk.ts";
 import { analyseUnit } from "../src/analysis/static.ts";
 import { enclosing, extractSymbols } from "../src/analysis/symbols.ts";
+import { GitRepo } from "../src/git/repo.ts";
 import { bm25 } from "../src/retrieval/bm25.ts";
-import { unit } from "./helpers.ts";
+import { WordIndex } from "../src/retrieval/word-index.ts";
+import { TestRepo, unit } from "./helpers.ts";
 
 const names = async (source: string, language: string) => (await extractSymbols(source, language)).map((s) => `${s.qualified}:${s.range.start}-${s.range.end}`);
 
@@ -78,4 +80,29 @@ test("bm25 prefers the document that shares rare terms", () => {
   expect(a).toBe(1);
   expect(b).toBe(0);
   expect(c!).toBeLessThan(1);
+});
+
+test("the word index finds whole identifiers in code, from one bulk read", async () => {
+  const source = await TestRepo.create({
+    "src/a.ts": "export function charge() {}\n\n// é charge twice: charge\n",
+    "src/b.ts": "recharge();\r\ncharge();\n",
+    "vendor/c.ts": "charge();\n",
+    "notes.md": "charge\n",
+    "empty.ts": "",
+    "binary.ts": "charge\0",
+  });
+  try {
+    const repo = await GitRepo.local(source.path);
+    const sha = await source.git("rev-parse", "HEAD");
+    const index = await WordIndex.build(repo, sha, ["src/b.ts"], (path) => path.startsWith("vendor/"));
+    // The changed file comes first.
+    expect(index.find(["charge", "missing"])).toEqual([
+      { path: "src/b.ts", line: 2 },
+      { path: "src/a.ts", line: 1 },
+      { path: "src/a.ts", line: 3 },
+    ]);
+    expect(await repo.read(sha, "src/a.ts")).toBe("export function charge() {}\n\n// é charge twice: charge\n");
+  } finally {
+    await source.dispose();
+  }
 });

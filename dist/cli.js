@@ -44791,6 +44791,29 @@ class GitRepo {
     }
     return pending;
   }
+  async preload(sha, paths) {
+    const tree = await this.tree(sha);
+    const wanted = [...new Set(paths)].flatMap((path) => {
+      const entry = tree.get(path);
+      return entry && entry.size <= MAX_FILE_BYTES && !this.files.has(`${sha}:${path}`) ? [entry] : [];
+    });
+    for (let i2 = 0;i2 < wanted.length; ) {
+      const batch = [];
+      for (let bytes = 0;i2 < wanted.length && bytes + wanted[i2].size < MAX_OUTPUT_BYTES / 4; i2++) {
+        batch.push(wanted[i2]);
+        bytes += wanted[i2].size + 100;
+      }
+      const out2 = await this.runBytes(["cat-file", "--batch"], [0], batch.map((e) => `${e.oid}
+`).join(""));
+      let at = 0;
+      for (const entry of batch) {
+        const start2 = out2.indexOf(10, at) + 1;
+        const text = out2.toString("utf8", start2, start2 + entry.size);
+        at = start2 + entry.size + 1;
+        this.files.set(`${sha}:${entry.path}`, Promise.resolve(text.includes("\x00") ? null : text));
+      }
+    }
+  }
   async grep(sha, words, maxPerFile = 20) {
     const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
     if (safe.length === 0)
@@ -44806,6 +44829,9 @@ class GitRepo {
     return hits;
   }
   async run(args2, okCodes = [0]) {
+    return (await this.runBytes(args2, okCodes)).toString("utf8");
+  }
+  async runBytes(args2, okCodes, input) {
     const settings = [
       ["core.quotePath", "false"],
       ["core.hooksPath", "/dev/null"],
@@ -44834,21 +44860,21 @@ class GitRepo {
     const proc = Bun.spawn(["git", ...args2], {
       cwd: this.dir,
       env,
-      stdin: "ignore",
+      stdin: input === undefined ? "ignore" : Buffer.from(input),
       stdout: "pipe",
       stderr: "pipe",
       maxBuffer: MAX_OUTPUT_BYTES,
       ...this.signal ? { signal: this.signal } : {}
     });
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
+      new Response(proc.stdout).arrayBuffer(),
       new Response(proc.stderr).text(),
       proc.exited
     ]);
     if (!okCodes.includes(code)) {
       throw new GitError(`git ${args2[0]} failed (${code}): ${stderr.trim().slice(0, 500) || "output limit or cancellation"}`);
     }
-    return stdout;
+    return Buffer.from(stdout);
   }
 }
 
@@ -44968,61 +44994,6 @@ function protobufBreaks(unit, bundle) {
     });
   }
   return out2;
-}
-
-// src/analysis/risk.ts
-var HIGH_RISK = 60;
-var RULES = [
-  { factor: "authentication or authorisation", score: 70, categories: ["security"], on: "changed", pattern: /\b(auth(?!or(s|ed|ing)?\b)|permission|is_?admin|has_?role|can_?access|acl|rbac|jwt|session_?id|csrf|oauth)\w*/i },
-  { factor: "authentication or authorisation path", score: 60, categories: ["security"], on: "path", pattern: /(^|\/)(auth|authz|authn|iam|permissions?|security|login|session)(\/|\.|_)/i },
-  { factor: "cryptography or secrets", score: 70, categories: ["security"], on: "changed", pattern: /\b(encrypt|decrypt|hmac|cipher|aes|rsa|md5|sha1|private_?key|secret_?key|InsecureSkipVerify|rejectUnauthorized|verify\s*=\s*False)\b/i },
-  { factor: "money movement", score: 75, categories: ["correctness", "data-integrity"], on: "changed", pattern: /\b(charge|refund|payment|payout|invoice|ledger|balance|transfer|withdraw|debit|credit)\w*/i },
-  { factor: "idempotency or duplicate execution", score: 75, categories: ["reliability", "data-integrity"], on: "changed", pattern: /idempoten|dedup|exactly.?once|at.?least.?once/i },
-  { factor: "retry behaviour", score: 60, categories: ["reliability"], on: "changed", pattern: /\b(retry|retries|backoff|max_?attempts|RetryPolicy)\w*/i },
-  { factor: "lock or synchronisation removed", score: 80, categories: ["concurrency"], on: "removed", pattern: /\b(mutex|(un)?lock\(|rlock|synchronized|atomic|semaphore|with\s+\w*lock)\b|\.(R?Lock|R?Unlock)\(/i },
-  { factor: "concurrency", score: 60, categories: ["concurrency"], on: "added", pattern: /\bgo\s+func\b|\bgo\s+\w+[.(]|sync\.|\bmutex\b|\bchan\b|Promise\.(all|race|any)|asyncio\.|threading|tokio::spawn|Arc<|CompletableFuture|ExecutorService|SETNX|advisory_lock/i },
-  { factor: "error handling removed", score: 65, categories: ["reliability", "correctness"], on: "removed", pattern: /if\s+err\s*!=\s*nil|\bcatch\b|\bexcept\b|\.catch\(|\bfinally\b|\brollback\b|\bdefer\b|\?;$/i },
-  { factor: "validation or guard removed", score: 60, categories: ["correctness", "security"], on: "removed", pattern: /\bif\b.*\b(nil|null|undefined|None|empty|length|len\(|valid|<=?|>=?)|\bassert|\brequire\(|\bvalidate\w*/i },
-  { factor: "SQL or data access", score: 50, categories: ["data-integrity", "performance"], on: "changed", pattern: /\b(SELECT\s.+\sFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|WHERE\s)\b/i },
-  { factor: "database migration", score: 80, categories: ["data-integrity", "reliability"], on: "changed", pattern: /\b(ALTER\s+TABLE|DROP\s+(TABLE|COLUMN|INDEX)|CREATE\s+(UNIQUE\s+)?INDEX|TRUNCATE)\b/i },
-  { factor: "transaction boundary", score: 65, categories: ["data-integrity"], on: "changed", pattern: /\b(begin_?tx|BeginTx|commit\(|rollback\(|transaction|@Transactional|isolation)\b/i },
-  { factor: "outbound call", score: 45, categories: ["reliability"], on: "added", pattern: /\bfetch\(|http\.(Get|Post|Do|NewRequest)|axios|requests\.(get|post|put|delete)|HttpClient|grpc\.(Dial|NewClient)/ },
-  { factor: "injection surface", score: 70, categories: ["security"], on: "added", pattern: /\b(exec|eval|system|popen|spawn|execSync|innerHTML|dangerouslySetInnerHTML|shell\s*=\s*True|pickle\.loads|yaml\.load)\b/ },
-  { factor: "contract definition", score: 65, categories: ["api-compatibility"], on: "changed", pattern: /./, languages: ["protobuf", "graphql"] },
-  { factor: "public API or serialisation", score: 40, categories: ["api-compatibility"], on: "changed", pattern: /`json:"|@(Get|Post|Put|Delete|Patch|Request)Mapping|\b(app|router)\.(get|post|put|delete|patch)\(|JsonProperty|serde\(|openapi/i },
-  { factor: "infrastructure permissions", score: 75, categories: ["security"], on: "changed", pattern: /\b(iam_|aws_iam|google_\w*iam|Action"?\s*[:=]|cidr_blocks|0\.0\.0\.0\/0|privileged|hostNetwork|runAsUser|cluster-admin|allUsers)/i },
-  { factor: "infrastructure", score: 45, categories: ["reliability", "security"], on: "changed", pattern: /./, languages: ["terraform", "dockerfile"] },
-  { factor: "workflow definition", score: 65, categories: ["security"], on: "path", pattern: /^\.github\/(workflows|actions)\// },
-  { factor: "durable workflow code", score: 65, categories: ["reliability", "correctness"], on: "changed", pattern: /\bworkflow\.(ExecuteActivity|Go|Sleep|Now|SideEffect|GetVersion)|proxyActivities|temporal/i },
-  { factor: "message processing", score: 60, categories: ["reliability", "data-integrity"], on: "changed", pattern: /\b(kafka|consumer|producer|CommitMessages|commitSync|commit_offsets?|ack\(|nack\()\b/i },
-  { factor: "resource lifetime", score: 45, categories: ["reliability"], on: "removed", pattern: /\.(close|Close|release|dispose|cancel)\(|\bwith\s+open|\busing\b/ },
-  { factor: "loop over data access", score: 40, categories: ["performance"], on: "added", pattern: /\bfor\b.*\b(range|of|in)\b/ },
-  { factor: "test changed", score: 25, categories: ["test-regressions"], on: "removed", pattern: /\b(assert|expect|require\.\w+|t\.(Error|Fatal)|should)\b/ }
-];
-var isComment = (line) => /^\s*(\/\/|#(?!\[)|\*|\/\*|--\s)/.test(line);
-function assessRisk(unit) {
-  const added = unit.addedLines.filter((l) => l.trim() && !isComment(l));
-  const removed = unit.removedLines.filter((l) => l.trim() && !isComment(l));
-  if (added.length + removed.length === 0 || unit.language === "markdown")
-    return { score: 0, factors: [], categories: [] };
-  const kept = new Set(added.map((l) => l.trim()));
-  const gone = removed.filter((l) => !kept.has(l.trim()));
-  const matched = RULES.filter((rule) => {
-    if (rule.languages && !rule.languages.includes(unit.language))
-      return false;
-    if (rule.on === "path")
-      return rule.pattern.test(unit.path);
-    const lines = rule.on === "added" ? added : rule.on === "removed" ? gone : [...added, ...gone];
-    return lines.some((l) => rule.pattern.test(l));
-  });
-  const scores = matched.map((r) => r.score).sort((a, b) => b - a);
-  let score = Math.min(100, (scores[0] ?? 15) + 5 * Math.max(0, scores.length - 1));
-  if (unit.isTest)
-    score = Math.min(score, 30);
-  const categories = new Set(["correctness", ...matched.flatMap((r) => r.categories)]);
-  if (unit.isTest)
-    categories.add("test-regressions");
-  return { score, factors: matched.map((r) => r.factor), categories: [...categories] };
 }
 
 // src/analysis/identifiers.ts
@@ -48425,6 +48396,61 @@ function parserFor(language) {
   return parser;
 }
 
+// src/analysis/risk.ts
+var HIGH_RISK = 60;
+var RULES = [
+  { factor: "authentication or authorisation", score: 70, categories: ["security"], on: "changed", pattern: /\b(auth(?!or(s|ed|ing)?\b)|permission|is_?admin|has_?role|can_?access|acl|rbac|jwt|session_?id|csrf|oauth)\w*/i },
+  { factor: "authentication or authorisation path", score: 60, categories: ["security"], on: "path", pattern: /(^|\/)(auth|authz|authn|iam|permissions?|security|login|session)(\/|\.|_)/i },
+  { factor: "cryptography or secrets", score: 70, categories: ["security"], on: "changed", pattern: /\b(encrypt|decrypt|hmac|cipher|aes|rsa|md5|sha1|private_?key|secret_?key|InsecureSkipVerify|rejectUnauthorized|verify\s*=\s*False)\b/i },
+  { factor: "money movement", score: 75, categories: ["correctness", "data-integrity"], on: "changed", pattern: /\b(charge|refund|payment|payout|invoice|ledger|balance|transfer|withdraw|debit|credit)\w*/i },
+  { factor: "idempotency or duplicate execution", score: 75, categories: ["reliability", "data-integrity"], on: "changed", pattern: /idempoten|dedup|exactly.?once|at.?least.?once/i },
+  { factor: "retry behaviour", score: 60, categories: ["reliability"], on: "changed", pattern: /\b(retry|retries|backoff|max_?attempts|RetryPolicy)\w*/i },
+  { factor: "lock or synchronisation removed", score: 80, categories: ["concurrency"], on: "removed", pattern: /\b(mutex|(un)?lock\(|rlock|synchronized|atomic|semaphore|with\s+\w*lock)\b|\.(R?Lock|R?Unlock)\(/i },
+  { factor: "concurrency", score: 60, categories: ["concurrency"], on: "added", pattern: /\bgo\s+func\b|\bgo\s+\w+[.(]|sync\.|\bmutex\b|\bchan\b|Promise\.(all|race|any)|asyncio\.|threading|tokio::spawn|Arc<|CompletableFuture|ExecutorService|SETNX|advisory_lock/i },
+  { factor: "error handling removed", score: 65, categories: ["reliability", "correctness"], on: "removed", pattern: /if\s+err\s*!=\s*nil|\bcatch\b|\bexcept\b|\.catch\(|\bfinally\b|\brollback\b|\bdefer\b|\?;$/i },
+  { factor: "validation or guard removed", score: 60, categories: ["correctness", "security"], on: "removed", pattern: /\bif\b.*\b(nil|null|undefined|None|empty|length|len\(|valid|<=?|>=?)|\bassert|\brequire\(|\bvalidate\w*/i },
+  { factor: "SQL or data access", score: 50, categories: ["data-integrity", "performance"], on: "changed", pattern: /\b(SELECT\s.+\sFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|WHERE\s)\b/i },
+  { factor: "database migration", score: 80, categories: ["data-integrity", "reliability"], on: "changed", pattern: /\b(ALTER\s+TABLE|DROP\s+(TABLE|COLUMN|INDEX)|CREATE\s+(UNIQUE\s+)?INDEX|TRUNCATE)\b/i },
+  { factor: "transaction boundary", score: 65, categories: ["data-integrity"], on: "changed", pattern: /\b(begin_?tx|BeginTx|commit\(|rollback\(|transaction|@Transactional|isolation)\b/i },
+  { factor: "outbound call", score: 45, categories: ["reliability"], on: "added", pattern: /\bfetch\(|http\.(Get|Post|Do|NewRequest)|axios|requests\.(get|post|put|delete)|HttpClient|grpc\.(Dial|NewClient)/ },
+  { factor: "injection surface", score: 70, categories: ["security"], on: "added", pattern: /\b(exec|eval|system|popen|spawn|execSync|innerHTML|dangerouslySetInnerHTML|shell\s*=\s*True|pickle\.loads|yaml\.load)\b/ },
+  { factor: "contract definition", score: 65, categories: ["api-compatibility"], on: "changed", pattern: /./, languages: ["protobuf", "graphql"] },
+  { factor: "public API or serialisation", score: 40, categories: ["api-compatibility"], on: "changed", pattern: /`json:"|@(Get|Post|Put|Delete|Patch|Request)Mapping|\b(app|router)\.(get|post|put|delete|patch)\(|JsonProperty|serde\(|openapi/i },
+  { factor: "infrastructure permissions", score: 75, categories: ["security"], on: "changed", pattern: /\b(iam_|aws_iam|google_\w*iam|Action"?\s*[:=]|cidr_blocks|0\.0\.0\.0\/0|privileged|hostNetwork|runAsUser|cluster-admin|allUsers)/i },
+  { factor: "infrastructure", score: 45, categories: ["reliability", "security"], on: "changed", pattern: /./, languages: ["terraform", "dockerfile"] },
+  { factor: "workflow definition", score: 65, categories: ["security"], on: "path", pattern: /^\.github\/(workflows|actions)\// },
+  { factor: "durable workflow code", score: 65, categories: ["reliability", "correctness"], on: "changed", pattern: /\bworkflow\.(ExecuteActivity|Go|Sleep|Now|SideEffect|GetVersion)|proxyActivities|temporal/i },
+  { factor: "message processing", score: 60, categories: ["reliability", "data-integrity"], on: "changed", pattern: /\b(kafka|consumer|producer|CommitMessages|commitSync|commit_offsets?|ack\(|nack\()\b/i },
+  { factor: "resource lifetime", score: 45, categories: ["reliability"], on: "removed", pattern: /\.(close|Close|release|dispose|cancel)\(|\bwith\s+open|\busing\b/ },
+  { factor: "loop over data access", score: 40, categories: ["performance"], on: "added", pattern: /\bfor\b.*\b(range|of|in)\b/ },
+  { factor: "test changed", score: 25, categories: ["test-regressions"], on: "removed", pattern: /\b(assert|expect|require\.\w+|t\.(Error|Fatal)|should)\b/ }
+];
+var isComment = (line) => /^\s*(\/\/|#(?!\[)|\*|\/\*|--\s)/.test(line);
+function assessRisk(unit) {
+  const added = unit.addedLines.filter((l) => l.trim() && !isComment(l));
+  const removed = unit.removedLines.filter((l) => l.trim() && !isComment(l));
+  if (added.length + removed.length === 0 || unit.language === "markdown")
+    return { score: 0, factors: [], categories: [] };
+  const kept = new Set(added.map((l) => l.trim()));
+  const gone = removed.filter((l) => !kept.has(l.trim()));
+  const matched = RULES.filter((rule) => {
+    if (rule.languages && !rule.languages.includes(unit.language))
+      return false;
+    if (rule.on === "path")
+      return rule.pattern.test(unit.path);
+    const lines = rule.on === "added" ? added : rule.on === "removed" ? gone : [...added, ...gone];
+    return lines.some((l) => rule.pattern.test(l));
+  });
+  const scores = matched.map((r) => r.score).sort((a, b) => b - a);
+  let score = Math.min(100, (scores[0] ?? 15) + 5 * Math.max(0, scores.length - 1));
+  if (unit.isTest)
+    score = Math.min(score, 30);
+  const categories = new Set(["correctness", ...matched.flatMap((r) => r.categories)]);
+  if (unit.isTest)
+    categories.add("test-regressions");
+  return { score, factors: matched.map((r) => r.factor), categories: [...categories] };
+}
+
 // src/analysis/symbols.ts
 var PARSE_TIMEOUT_MS = 2000;
 var MAX_NODES = 400000;
@@ -49742,6 +49768,80 @@ function bm25(query, documents) {
   return top === 0 ? scores : scores.map((s) => s / top);
 }
 
+// src/retrieval/word-index.ts
+var MAX_INDEX_BYTES = 32 * 1024 * 1024;
+var MAX_FILE_BYTES2 = 256 * 1024;
+var MAX_HITS_PER_WORD = 300;
+var MAX_HITS_PER_FILE = 20;
+var NOT_CODE = new Set(["markdown", "text", "json", "yaml", "toml"]);
+
+class WordIndex {
+  paths;
+  words;
+  constructor(paths, words) {
+    this.paths = paths;
+    this.words = words;
+  }
+  static async build(repo, sha, near, excluded) {
+    const changed = new Set(near);
+    const folders = new Set(near.flatMap(ancestors));
+    const closeness = (path) => changed.has(path) ? 1000 : ancestors(path).find((a) => folders.has(a))?.split("/").length ?? 0;
+    const candidates = [...(await repo.tree(sha)).values()].filter((e) => e.size <= MAX_FILE_BYTES2 && !NOT_CODE.has(languageOf(e.path)) && !excluded(e.path)).map((e) => ({ ...e, near: closeness(e.path) })).sort((a, b) => b.near - a.near || a.path.localeCompare(b.path));
+    const paths = [];
+    let bytes = 0;
+    for (const e of candidates) {
+      if (bytes + e.size > MAX_INDEX_BYTES)
+        break;
+      bytes += e.size;
+      paths.push(e.path);
+    }
+    await repo.preload(sha, paths);
+    const words = new Map;
+    for (const [file, path] of paths.entries()) {
+      const text = await repo.read(sha, path);
+      if (text === null)
+        continue;
+      const perFile = new Map;
+      let line = 1;
+      let from = 0;
+      for (const m of text.matchAll(/[\p{L}_$][\p{L}\p{N}_$]*/gu)) {
+        const word = m[0];
+        if (word.length < 2)
+          continue;
+        for (let i2 = text.indexOf(`
+`, from);i2 >= 0 && i2 < m.index; i2 = text.indexOf(`
+`, from)) {
+          line++;
+          from = i2 + 1;
+        }
+        let hits = words.get(word);
+        if (!hits)
+          words.set(word, hits = []);
+        const seen = perFile.get(word) ?? 0;
+        const repeated = hits.at(-1) === line && hits.at(-2) === file;
+        if (repeated || seen >= MAX_HITS_PER_FILE || hits.length >= 2 * MAX_HITS_PER_WORD)
+          continue;
+        perFile.set(word, seen + 1);
+        hits.push(file, line);
+      }
+    }
+    return new WordIndex(paths, words);
+  }
+  find(names) {
+    const out2 = [];
+    for (const name2 of new Set(names)) {
+      const hits = this.words.get(name2) ?? [];
+      for (let i2 = 0;i2 < hits.length; i2 += 2)
+        out2.push({ path: this.paths[hits[i2]], line: hits[i2 + 1] });
+    }
+    return out2;
+  }
+}
+function ancestors(path) {
+  const parts2 = path.split("/").slice(0, -1);
+  return Array.from({ length: parts2.length + 1 }, (_, i2) => parts2.slice(0, parts2.length - i2).join("/"));
+}
+
 // src/retrieval/retriever.ts
 var WEIGHTS = { symbol: 0.35, dependency: 0.25, lexical: 0.2, test: 0.15, proximity: 0.05 };
 var MAX_CHUNK_LINES = 90;
@@ -49755,11 +49855,14 @@ class Retriever {
   repo;
   store;
   config;
+  scope;
+  index = null;
   symbols = new Map;
-  constructor(repo, store, config) {
+  constructor(repo, store, config, scope = { near: [], excluded: () => false }) {
     this.repo = repo;
     this.store = store;
     this.config = config;
+    this.scope = scope;
   }
   async retrieve(unit, withContext = true) {
     const { change, truncated } = await this.changedCode(unit);
@@ -49815,6 +49918,8 @@ class Retriever {
     const last = name2.split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).at(-1);
     if (!last)
       return false;
+    if ((await this.search([last])).length > 0)
+      return true;
     for (const sha of [this.store.shas.head, this.store.shas.base]) {
       if ((await this.repo.grep(sha, [last], 1)).length > 0)
         return true;
@@ -49887,8 +49992,12 @@ class Retriever {
       score: WEIGHTS.symbol * chunk.symbolScore + WEIGHTS.dependency * chunk.dependencyScore + WEIGHTS.lexical * lexical[i2] + WEIGHTS.test * (chunk.isTest ? 1 : 0) + WEIGHTS.proximity * proximity(unit.path, chunk.path)
     })).filter((x) => x.score >= MIN_RELEVANCE).sort((a, b) => b.score - a.score || a.chunk.path.localeCompare(b.chunk.path) || a.chunk.range.start - b.chunk.range.start).map((x) => x.chunk);
   }
+  async search(names) {
+    this.index ??= WordIndex.build(this.repo, this.store.shas.head, this.scope.near, this.scope.excluded);
+    return (await this.index).find(names);
+  }
   async definitions(names, weight) {
-    const hits = await this.repo.grep(this.store.shas.head, names);
+    const hits = await this.search(names);
     const wanted = new Set(names);
     const out2 = [];
     for (const path of this.filesOf(hits)) {
@@ -49917,7 +50026,7 @@ class Retriever {
     const wantCallers = this.config["include-callers"];
     if (!wantTests && !wantCallers)
       return [];
-    const hits = await this.repo.grep(this.store.shas.head, [name2]);
+    const hits = await this.search([name2]);
     const out2 = [];
     for (const path of this.filesOf(hits)) {
       const isTest = isTestPath(path);
@@ -49946,7 +50055,7 @@ class Retriever {
     const counts = new Map;
     for (const h of hits)
       counts.set(h.path, (counts.get(h.path) ?? 0) + 1);
-    return [...counts].filter(([path]) => !["markdown", "text", "json", "yaml"].includes(languageOf(path))).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, MAX_FILES_PARSED).map(([path]) => path);
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, MAX_FILES_PARSED).map(([path]) => path);
   }
   symbolsOf(path) {
     let pending = this.symbols.get(path);
@@ -50259,7 +50368,6 @@ async function runPipeline(input) {
   });
   const gateway = new ModelGateway(input.provider, budget, new PriceTable(config.models.pricing), telemetry, signal, input.retryBackoffMs);
   const store = new EvidenceStore(repo, { head: snapshot.headSha, base: snapshot.mergeBaseSha }, config.security["redact-secrets"]);
-  const retriever = new Retriever(repo, store, config.context);
   const allFiles = await telemetry.span("diff.parse", async () => parseDiff(await repo.diff(snapshot.mergeBaseSha, snapshot.headSha)));
   const coverage = {
     filesChanged: allFiles.length,
@@ -50275,6 +50383,7 @@ async function runPipeline(input) {
   const units = await telemetry.span("changes.classify", () => classify(files, input, coverage));
   const unitsById = new Map(units.map((u) => [u.id, u]));
   const filesByPath = new Map(files.map((f) => [f.newPath, f]));
+  const retriever = new Retriever(repo, store, config.context, { near: files.map((f) => f.newPath), excluded: excludes(config) });
   const renderer = new EvidenceRenderer(store, files);
   const bundles = new Map;
   await telemetry.span("context.retrieve", async () => {
@@ -50433,9 +50542,12 @@ var issueOf = (f) => ({
   category: f.category,
   text: `${f.title} ${f.claim} ${f.rootCause}`
 });
+function excludes(config) {
+  const patterns = config.paths.exclude;
+  return patterns.length > 0 ? import_picomatch.default(patterns, { dot: true }) : () => false;
+}
 async function eligibleFiles(all, input, coverage, partial) {
-  const patterns = input.config.paths.exclude;
-  const excluded = patterns.length > 0 ? import_picomatch.default(patterns, { dot: true }) : () => false;
+  const excluded = excludes(input.config);
   const out2 = [];
   for (const file of all) {
     if (excluded(file.newPath)) {
@@ -50463,6 +50575,7 @@ async function eligibleFiles(all, input, coverage, partial) {
 async function classify(files, input, coverage) {
   const { repo, snapshot } = input;
   const found = [];
+  await Promise.all([repo.preload(snapshot.headSha, files.map((f) => f.newPath)), repo.preload(snapshot.mergeBaseSha, files.map((f) => f.oldPath))]);
   for (const file of files)
     found.push(...await buildUnits(file, repo, snapshot.mergeBaseSha, snapshot.headSha));
   let kept = found;
@@ -50488,23 +50601,21 @@ async function discover(args2) {
   const pending = new Map;
   const plan = (pkg, categories, role) => {
     calls.push({ pkg, categories, role });
-    for (const u of pkg.units)
-      pending.set(u.id, (pending.get(u.id) ?? 0) + 1);
+    if (role === features.discovery)
+      for (const u of pkg.units)
+        pending.set(u.id, (pending.get(u.id) ?? 0) + 1);
   };
   for (const pkg of packages) {
     const ids = pkg.evidence.map((e) => e.id);
     for (const u of pkg.units)
       for (const id of ids)
         shown.get(u.id)?.add(id);
-    for (const categories of planPasses(pkg, config))
+    const passes = planPasses(pkg, config);
+    for (const categories of passes)
       plan(pkg, categories, features.discovery);
-  }
-  if (features.directReview && features.discovery === "generator") {
-    for (const pkg of packages.filter((p) => p.highRisk && p.risk >= HIGH_RISK)) {
-      const categories = planPasses(pkg, config).flat();
-      if (categories.length > 0)
-        plan(pkg, categories, "direct-reviewer");
-    }
+    const direct = features.directReview && features.discovery === "generator" && pkg.highRisk;
+    if (direct && passes.length > 0)
+      plan(pkg, passes.flat(), "direct-reviewer");
   }
   const limit = features.judge ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE)) : config.budget["max-model-calls"];
   const allowed = calls.slice(0, limit);
@@ -50525,6 +50636,8 @@ async function discover(args2) {
     try {
       results[i2] = await generateFindings(call.pkg, call.categories, call.role, ctx);
       succeeded++;
+      if (call.role !== features.discovery)
+        return;
       for (const u of call.pkg.units) {
         const left = pending.get(u.id) - 1;
         pending.set(u.id, left);

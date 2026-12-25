@@ -102,4 +102,4 @@ Scripted results always look perfect, because the replies are written in advance
 
 ## Cost
 
-The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. Keep a spending limit in the Anthropic Console as well, because only the provider knows the final bill.
+The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in the Anthropic Console as well, because only the provider knows the final bill.

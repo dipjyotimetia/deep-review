@@ -6,6 +6,7 @@ import type { ChangeUnit, Evidence, EvidenceKind, LineRange, Revision } from "..
 import { estimateTokens, type EvidenceStore } from "../evidence/store.ts";
 import type { GitRepo, GrepHit } from "../git/repo.ts";
 import { bm25 } from "./bm25.ts";
+import { WordIndex } from "./word-index.ts";
 
 /** Starting weights from the design. Tune them with retrieval evaluation, not by intuition. */
 export const WEIGHTS = { symbol: 0.35, dependency: 0.25, lexical: 0.2, test: 0.15, proximity: 0.05 };
@@ -38,12 +39,15 @@ export interface EvidenceBundle {
 }
 
 export class Retriever {
+  private index: Promise<WordIndex> | null = null;
   private readonly symbols = new Map<string, Promise<SymbolDef[]>>();
 
   constructor(
     private readonly repo: GitRepo,
     private readonly store: EvidenceStore,
     private readonly config: Config["context"],
+    /** Files that searches should prefer when the repository is too big to index, and files to leave out. */
+    private readonly scope: { near: string[]; excluded: (path: string) => boolean } = { near: [], excluded: () => false },
   ) {}
 
   /** The smallest set of code that could establish or disprove a defect in this unit. */
@@ -99,6 +103,8 @@ export class Retriever {
   async exists(name: string): Promise<boolean> {
     const last = name.split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).at(-1);
     if (!last) return false;
+    if ((await this.search([last])).length > 0) return true;
+    // The index can leave files out. Only a search of everything can say that a name does not exist.
     for (const sha of [this.store.shas.head, this.store.shas.base]) {
       if ((await this.repo.grep(sha, [last], 1)).length > 0) return true;
     }
@@ -180,8 +186,13 @@ export class Retriever {
       .map((x) => x.chunk);
   }
 
+  private async search(names: string[]): Promise<GrepHit[]> {
+    this.index ??= WordIndex.build(this.repo, this.store.shas.head, this.scope.near, this.scope.excluded);
+    return (await this.index).find(names);
+  }
+
   private async definitions(names: string[], weight: number): Promise<Chunk[]> {
-    const hits = await this.repo.grep(this.store.shas.head, names);
+    const hits = await this.search(names);
     const wanted = new Set(names);
     const out: Chunk[] = [];
     for (const path of this.filesOf(hits)) {
@@ -208,7 +219,7 @@ export class Retriever {
     const wantTests = this.config["include-tests"];
     const wantCallers = this.config["include-callers"];
     if (!wantTests && !wantCallers) return [];
-    const hits = await this.repo.grep(this.store.shas.head, [name]);
+    const hits = await this.search([name]);
     const out: Chunk[] = [];
     for (const path of this.filesOf(hits)) {
       const isTest = isTestPath(path);
@@ -237,7 +248,6 @@ export class Retriever {
     const counts = new Map<string, number>();
     for (const h of hits) counts.set(h.path, (counts.get(h.path) ?? 0) + 1);
     return [...counts]
-      .filter(([path]) => !["markdown", "text", "json", "yaml"].includes(languageOf(path)))
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, MAX_FILES_PARSED)
       .map(([path]) => path);

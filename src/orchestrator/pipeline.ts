@@ -1,6 +1,5 @@
 import picomatch from "picomatch";
 import { analyseUnit } from "../analysis/static.ts";
-import { HIGH_RISK } from "../analysis/risk.ts";
 import { buildUnits } from "../analysis/units.ts";
 import { BudgetController, BudgetExhausted } from "../budget/controller.ts";
 import { PriceTable } from "../budget/pricing.ts";
@@ -110,7 +109,6 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   });
   const gateway = new ModelGateway(input.provider, budget, new PriceTable(config.models.pricing), telemetry, signal, input.retryBackoffMs);
   const store = new EvidenceStore(repo, { head: snapshot.headSha, base: snapshot.mergeBaseSha }, config.security["redact-secrets"]);
-  const retriever = new Retriever(repo, store, config.context);
 
   // --- What changed -------------------------------------------------------
   const allFiles = await telemetry.span("diff.parse", async () => parseDiff(await repo.diff(snapshot.mergeBaseSha, snapshot.headSha)));
@@ -128,6 +126,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   const units = await telemetry.span("changes.classify", () => classify(files, input, coverage));
   const unitsById = new Map(units.map((u) => [u.id, u]));
   const filesByPath = new Map(files.map((f) => [f.newPath, f]));
+  const retriever = new Retriever(repo, store, config.context, { near: files.map((f) => f.newPath), excluded: excludes(config) });
   const renderer = new EvidenceRenderer(store, files);
 
   // --- Evidence -----------------------------------------------------------
@@ -288,9 +287,13 @@ export const issueOf = (f: VerifiedCandidate): Issue => ({
   text: `${f.title} ${f.claim} ${f.rootCause}`,
 });
 
+function excludes(config: Config): (path: string) => boolean {
+  const patterns = config.paths.exclude;
+  return patterns.length > 0 ? picomatch(patterns, { dot: true }) : () => false;
+}
+
 async function eligibleFiles(all: FileDiff[], input: PipelineInput, coverage: Coverage, partial: Set<string>): Promise<FileDiff[]> {
-  const patterns = input.config.paths.exclude;
-  const excluded = patterns.length > 0 ? picomatch(patterns, { dot: true }) : () => false;
+  const excluded = excludes(input.config);
   const out: FileDiff[] = [];
   for (const file of all) {
     if (excluded(file.newPath)) {
@@ -318,6 +321,7 @@ async function eligibleFiles(all: FileDiff[], input: PipelineInput, coverage: Co
 async function classify(files: FileDiff[], input: PipelineInput, coverage: Coverage): Promise<ChangeUnit[]> {
   const { repo, snapshot } = input;
   const found: Omit<ChangeUnit, "id">[] = [];
+  await Promise.all([repo.preload(snapshot.headSha, files.map((f) => f.newPath)), repo.preload(snapshot.mergeBaseSha, files.map((f) => f.oldPath))]);
   for (const file of files) found.push(...(await buildUnits(file, repo, snapshot.mergeBaseSha, snapshot.headSha)));
 
   let kept = found;
@@ -357,19 +361,18 @@ async function discover(args: DiscoveryArgs): Promise<{ planned: number; succeed
   const pending = new Map<string, number>();
   const plan = (pkg: WorkPackage, categories: Call["categories"], role: Call["role"]) => {
     calls.push({ pkg, categories, role });
-    for (const u of pkg.units) pending.set(u.id, (pending.get(u.id) ?? 0) + 1);
+    if (role === features.discovery) for (const u of pkg.units) pending.set(u.id, (pending.get(u.id) ?? 0) + 1);
   };
+  // Packages come riskiest first, and each is finished before the next. When a limit cuts the list, some code is
+  // fully reviewed, instead of all of it being half reviewed.
   for (const pkg of packages) {
     const ids = pkg.evidence.map((e) => e.id);
     for (const u of pkg.units) for (const id of ids) shown.get(u.id)?.add(id);
-    for (const categories of planPasses(pkg, config)) plan(pkg, categories, features.discovery);
-  }
-  // The strong model reads high-risk code itself. Otherwise a defect the cheap one misses would never reach the judge.
-  if (features.directReview && features.discovery === "generator") {
-    for (const pkg of packages.filter((p) => p.highRisk && p.risk >= HIGH_RISK)) {
-      const categories = planPasses(pkg, config).flat();
-      if (categories.length > 0) plan(pkg, categories, "direct-reviewer");
-    }
+    const passes = planPasses(pkg, config);
+    for (const categories of passes) plan(pkg, categories, features.discovery);
+    // The strong model reads high-risk code itself. Otherwise a defect the cheap one misses would never reach the judge.
+    const direct = features.directReview && features.discovery === "generator" && pkg.highRisk;
+    if (direct && passes.length > 0) plan(pkg, passes.flat(), "direct-reviewer");
   }
 
   const limit = features.judge ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE)) : config.budget["max-model-calls"];
@@ -392,6 +395,8 @@ async function discover(args: DiscoveryArgs): Promise<{ planned: number; succeed
     try {
       results[i] = await generateFindings(call.pkg, call.categories, call.role, ctx);
       succeeded++;
+      // A missing second look makes the review partial, but the code was still reviewed.
+      if (call.role !== features.discovery) return;
       for (const u of call.pkg.units) {
         const left = pending.get(u.id)! - 1;
         pending.set(u.id, left);

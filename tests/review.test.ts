@@ -225,6 +225,16 @@ describe("honest status", () => {
     expect(report.costMicros).toBeLessThanOrEqual(4000);
     expect(github.inline).toHaveLength(0);
   });
+  test("a change that is too large is finished piece by piece, within the time limit", async () => {
+    const body = Array.from({ length: 60 }, (_, i) => `  if (input[${i}] === "${"x".repeat(60)}") throw new Error(input[${i}]);`).join("\n");
+    const files = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`src/part${i}.ts`, `export function part${i}(input: string[]) {\n${body}\n}\n`]));
+    const { run, provider } = await setup(files);
+    const { report } = await run({ signal: AbortSignal.timeout(20_000) });
+    expect(report.status).toBe("partial");
+    expect(report.coverage!.unitsReviewed).toBeGreaterThan(0);
+    expect(report.coverage!.unitsReviewed).toBeLessThan(report.coverage!.unitsEligible);
+    expect(provider.requests.length).toBeGreaterThan(0);
+  }, 30_000);
   test("an invalid configuration is reported", async () => {
     const { run } = await setup({ "src/total.ts": HEAD }, { ".github/ai-review.yml": "nonsense: 1\n" });
     expect((await run()).report).toMatchObject({ status: "failed" });
