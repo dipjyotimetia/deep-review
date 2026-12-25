@@ -63,7 +63,7 @@ const DEFINITIONS: Record<string, Record<string, string>> = {
     record_declaration: "name",
   },
 };
-DEFINITIONS.tsx = DEFINITIONS.typescript!;
+DEFINITIONS["tsx"] = DEFINITIONS["typescript"]!;
 
 export async function extractSymbols(source: string, language: string): Promise<SymbolDef[]> {
   const parser = await parserFor(language);

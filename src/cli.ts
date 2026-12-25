@@ -180,18 +180,18 @@ async function reviewRemote(): Promise<number> {
   const number = Number(values.pr);
   if (!values.repo || !Number.isInteger(number) || number < 1)
     throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
-  const token = process.env.GITHUB_TOKEN;
+  const token = process.env["GITHUB_TOKEN"];
   if (!token) throw new UsageError("Set GITHUB_TOKEN");
-  const webUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}`;
+  const webUrl = `${process.env["GITHUB_SERVER_URL"] ?? "https://github.com"}/${values.repo}`;
   const { report, sarif, walkthrough } = await reviewPullRequest({
-    github: new GitHubClient(token, values.repo, number, process.env.GITHUB_API_URL),
+    github: new GitHubClient(token, values.repo, number, process.env["GITHUB_API_URL"]),
     repository: values.repo,
     gitRemote: `${webUrl}.git`,
     webUrl,
     gitToken: token,
     configPath: values.config ?? ".github/ai-review.yml",
     overrides: overrides(),
-    bot: process.env.DEEP_REVIEW_BOT_LOGIN ?? "github-actions[bot]",
+    bot: process.env["DEEP_REVIEW_BOT_LOGIN"] ?? "github-actions[bot]",
     dryRun: values["dry-run"],
     force: values.force,
     telemetry: new Telemetry(values.verbose ? "debug" : "warn"),
@@ -358,10 +358,10 @@ async function importCases(): Promise<number> {
   const limit = values.limit === undefined ? Infinity : Number(values.limit);
   if (!format || !(format in FORMATS) || !input || !output || !(limit > 0))
     throw new UsageError(`Give --format ${Object.keys(FORMATS).join("|")}, --input DIR and --output DIR`);
-  const token = process.env.GITHUB_TOKEN;
+  const token = process.env["GITHUB_TOKEN"];
   if (!token) throw new UsageError("Set GITHUB_TOKEN. Any token that can read public repositories will do");
   const client = (repository: string, number: number) =>
-    new GitHubClient(token, repository, number, process.env.GITHUB_API_URL);
+    new GitHubClient(token, repository, number, process.env["GITHUB_API_URL"]);
   const lookup: Lookup = {
     pullRequest: async (repository, number) => {
       const pr = await client(repository, number).pullRequest();

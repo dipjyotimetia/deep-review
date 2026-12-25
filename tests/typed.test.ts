@@ -34,7 +34,7 @@ async function matches(head: Files, base: Files = {}): Promise<string[]> {
     signal,
     pullRequest: { title: "", body: "" },
   });
-  expect(telemetry.counters.review_type_analysis_failures_total).toBeUndefined();
+  expect(telemetry.counters["review_type_analysis_failures_total"]).toBeUndefined();
   return result.records
     .filter((r) => r.origin.startsWith("typescript/"))
     .map((r) => `${r.origin.slice(11)} ${r.path}:${r.line}`)

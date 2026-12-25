@@ -161,25 +161,22 @@ describe.skipIf(!hasDocker)("the sandbox, with real Docker", () => {
     const dir = await mkdtemp(join(tmpdir(), "deep-review-entry-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     await Bun.$`mkdir -p ${dir}/o && ln -s ${repo.path} ${dir}/o/r.git`.quiet();
+    await Bun.$`${process.execPath} scripts/build.ts ${dir}/dist`.cwd(join(import.meta.dir, "..")).quiet();
     const noisy = `console.log("::set-output name=x::y");\n${TEST}`;
     const changed = { ...plan, tests: [{ ...plan.tests[0]!, content: noisy }] };
     await Bun.write(join(dir, "plan.json"), JSON.stringify(changed));
     await Bun.write(join(dir, "output"), "");
     const env = {
-      PATH: process.env.PATH!,
+      PATH: process.env["PATH"]!,
       HOME: dir,
-      DOCKER_HOST: process.env.DOCKER_HOST ?? "",
+      DOCKER_HOST: process.env["DOCKER_HOST"] ?? "",
       RUNNER_TEMP: dir,
       GITHUB_OUTPUT: join(dir, "output"),
       GITHUB_REPOSITORY: "o/r",
       GITHUB_SERVER_URL: `file://${dir}`,
       DEEP_REVIEW_PLAN_PATH: join(dir, "plan.json"),
     };
-    const proc = Bun.spawn([process.execPath, "dist/reproduce.js", "run"], {
-      cwd: join(import.meta.dir, ".."),
-      env,
-      stdout: "pipe",
-    });
+    const proc = Bun.spawn([process.execPath, "dist/reproduce.js", "run"], { cwd: dir, env, stdout: "pipe" });
     const log = await new Response(proc.stdout).text();
     expect(await proc.exited, log).toBe(0);
     expect(await Bun.file(join(dir, "output")).text()).toContain("results-path");
@@ -209,9 +206,9 @@ test("probe", async () => {
   expect(JSON.stringify(process.env)).not.toMatch(/TOKEN|KEY|SECRET/);
 });
 `;
-    process.env.PROBE_TOKEN = "x";
+    process.env["PROBE_TOKEN"] = "x";
     const { results, log } = await run(repo, { ...plan, tests: [{ ...plan.tests[0]!, content: probe }] });
-    delete process.env.PROBE_TOKEN;
+    delete process.env["PROBE_TOKEN"];
     expect(results[0]!.base, log()).toEqual(["passed"]);
   }, 120_000);
 

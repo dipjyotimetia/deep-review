@@ -9,7 +9,7 @@ import type { TypedMatch, WorkerReply, WorkerRequest } from "./typed.ts";
  * which come from git objects. Packages are not installed, so whatever they export has the type `any`, and the
  * rules stay silent about it.
  */
-const LIBS: Record<string, string> = await libs();
+const LIBS: Record<string, string> = libs();
 const LIB_DIR = "/lib";
 const ROOT = "/repo/";
 const MAX_FILES = 500;
@@ -103,10 +103,10 @@ function readOptions(config: string, host: Pick<ts.ParseConfigHost, "fileExists"
     moduleResolution: ts.ModuleResolutionKind.Bundler,
   };
   if (config) {
-    const { config: json } = ts.parseConfigFileTextToJson(config, host.readFile(ROOT + config) ?? "{}");
+    const parsed: { config?: unknown } = ts.parseConfigFileTextToJson(config, host.readFile(ROOT + config) ?? "{}");
     // Only the compiler options matter. Which files belong to the project is decided by the change.
     options = ts.parseJsonConfigFileContent(
-      json ?? {},
+      parsed.config ?? {},
       { ...host, useCaseSensitiveFileNames: true, readDirectory: () => [] },
       posix.dirname(ROOT + config),
     ).options;

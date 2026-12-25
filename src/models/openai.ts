@@ -144,7 +144,7 @@ function toProviderError(error: unknown): ProviderError {
     // An empty account is reported as a rate limit, but waiting does not help.
     if (error.code === "insufficient_quota")
       return new ProviderError("The account has no credit left", "unbilled", false);
-    return statusError(error.status, Number(error.headers?.get("retry-after")));
+    return statusError(error.status, Number((error.headers as Headers | undefined)?.get("retry-after")));
   }
   return new ProviderError(`Unexpected provider failure (${(error as Error)?.name ?? "unknown"})`, "ambiguous", false);
 }

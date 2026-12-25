@@ -21,6 +21,6 @@ The job holds an API key and a token that can write to pull requests, and it rea
 | Forged linter or test results | SARIF from other jobs is limited in size and only gives the judge something to check. Test results are tied to the plan and the commits, and can only confirm a published finding | Code in the sandbox can make its own test fail, and so fake a confirmation |
 | Sandbox escape | The reproduce job is separate, has no secrets and cannot write. The container has no network, capabilities, writable disk or root user | A container shares the kernel with its host. Use throwaway runners and never a self-hosted one |
 | Resource exhaustion | Limits for file size, parse time, nodes and output | A very large repository can be slow to fetch |
-| Supply chain | Bundled dependencies, lockfile, pinned actions, checksums, SBOM and provenance on releases | Trust in Bun and in `setup-bun` |
+| Supply chain | Bundled dependencies, lockfile, pinned actions, checksums, SBOM and provenance on releases, which are built from `main` by a workflow | Trust in Bun and in `setup-bun` |
 
 Source excerpts are sent to every provider that is named in the configuration or that the action has a key for, and with a subscription to the service behind it. A judge can also ask for lines of settings and documentation, so exclude files under `paths.exclude` that must not leave the repository. Check that this is acceptable for your code before you enable the action.

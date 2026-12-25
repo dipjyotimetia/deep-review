@@ -2,7 +2,7 @@ import { parseDocument } from "yaml";
 import * as z from "zod/v4";
 import { crossVendor, PROVIDERS, type ProviderId } from "../models/catalog.ts";
 import { sha256 } from "../security/hash.ts";
-import { ConfigSchema, PROFILES, type Config, type Profile } from "./schema.ts";
+import { ConfigSchema, MAX_MODEL_CALLS, PROFILES, type Config, type Profile } from "./schema.ts";
 
 type Json = { [key: string]: unknown };
 
@@ -58,16 +58,17 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
   }
   if (!isObject(raw)) throw new ConfigError("The configuration must be a YAML mapping");
 
-  const written = isObject(raw.review) ? raw.review.profile : undefined;
+  const written = isObject(raw["review"]) ? raw["review"]["profile"] : undefined;
   const profile = overrides.profile ?? written ?? "balanced";
   if (!PROFILES.includes(profile as Profile)) {
-    throw new ConfigError(`Unknown profile "${String(profile)}". Use one of: ${PROFILES.join(", ")}`);
+    throw new ConfigError(`Unknown profile ${JSON.stringify(profile)}. Use one of: ${PROFILES.join(", ")}`);
   }
   let merged = merge(PROFILE_OVERRIDES[profile as Profile], raw);
   merged = merge(merged, { review: { profile } });
   if (overrides.provider !== undefined) merged = merge(merged, { models: { provider: overrides.provider } });
   if (overrides.maxCostUsd !== undefined) merged = merge(merged, { budget: { "max-cost-usd": overrides.maxCostUsd } });
 
+  merged = scaleCalls(merged, raw, profile as Profile);
   merged = pickJudges(merged, overrides.withKey ?? []);
 
   const result = ConfigSchema.safeParse(merged);
@@ -75,20 +76,34 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
   return result.data;
 }
 
+/**
+ * More money alone does not help once the calls run out, so a larger budget comes with more of them. A smaller one
+ * keeps the calls of the profile, because the money ends the review by itself.
+ */
+function scaleCalls(merged: Json, raw: Json, profile: Profile): Json {
+  const cost = isObject(merged["budget"]) ? merged["budget"]["max-cost-usd"] : undefined;
+  const written = isObject(raw["budget"]) && raw["budget"]["max-model-calls"] !== undefined;
+  // Anything that is not a number is a mistake that the schema reports.
+  if (written || typeof cost !== "number") return merged;
+  const usual = ConfigSchema.parse(PROFILE_OVERRIDES[profile]).budget;
+  const calls = Math.round(usual["max-model-calls"] * Math.max(1, cost / usual["max-cost-usd"]));
+  return merge(merged, { budget: { "max-model-calls": Math.min(MAX_MODEL_CALLS, calls) } });
+}
+
 /** Settled before anything runs, so the digest covers it. This is a choice, and never a fallback after an error. */
 function pickJudges(merged: Json, withKey: readonly ProviderId[]): Json {
-  const models = merged.models ?? {};
+  const models = merged["models"] ?? {};
   // Anything else is a mistake that the schema reports.
   if (!isObject(models) || (models["cross-vendor-judge"] ?? true) !== true) return merged;
-  const primary = PROVIDERS.find((p) => p === (models.provider ?? "anthropic"));
+  const primary = PROVIDERS.find((p) => p === (models["provider"] ?? "anthropic"));
   const pick = primary && crossVendor(primary, withKey);
   if (!pick) return merged;
   const untouched = (role: unknown) =>
-    role === undefined || (isObject(role) && role.provider === undefined && role.model === undefined);
+    role === undefined || (isObject(role) && role["provider"] === undefined && role["model"] === undefined);
   // A judge that somebody chose may already be from the vendor that would be picked for the second opinion.
-  if (!untouched(models.judge)) return merged;
+  if (!untouched(models["judge"])) return merged;
   const chosen: Json = { judge: { provider: pick.judge } };
-  if (untouched(models.escalation)) chosen.escalation = { provider: pick.escalation };
+  if (untouched(models["escalation"])) chosen["escalation"] = { provider: pick.escalation };
   return merge(merged, { models: chosen });
 }
 

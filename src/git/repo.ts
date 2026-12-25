@@ -223,8 +223,8 @@ export class GitRepo {
     ];
     if (this.authHeader && args[0] === "fetch") settings.push(["http.extraHeader", this.authHeader]);
     const env: Record<string, string> = {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "/",
+      PATH: process.env["PATH"] ?? "",
+      HOME: process.env["HOME"] ?? "/",
       LC_ALL: "C.UTF-8",
       GIT_TERMINAL_PROMPT: "0",
       GIT_OPTIONAL_LOCKS: "0",

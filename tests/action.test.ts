@@ -117,7 +117,7 @@ test("the bundled action reviews a pull request end to end", async () => {
     stdout: "pipe",
     stderr: "pipe",
     env: {
-      PATH: process.env.PATH!,
+      PATH: process.env["PATH"]!,
       HOME: out,
       GITHUB_REPOSITORY: "o/r",
       GITHUB_EVENT_PATH: `${out}/event.json`,
@@ -136,8 +136,7 @@ test("the bundled action reviews a pull request end to end", async () => {
     new Response(run.stderr).text(),
     run.exited,
   ]);
-  github.stop(true);
-  anthropic.stop(true);
+  await Promise.all([github.stop(true), anthropic.stop(true)]);
   await root.dispose();
 
   expect({ code, stderr }).toMatchObject({ code: 0 });

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import * as core from "@actions/core";
-import * as z from "zod/v4";
+import type * as z from "zod/v4";
 import { GitRepo } from "./git/repo.ts";
 import { GitHubClient } from "./github/client.ts";
 import { confirmFindings } from "./reproduce/confirm.ts";

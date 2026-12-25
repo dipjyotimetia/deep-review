@@ -1,6 +1,6 @@
 {
   "name": "deep-review",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "private": true,
   "dependencies": {
@@ -38,8 +38,11 @@
     "build": "bun scripts/build.ts",
     "schemas": "bun scripts/schemas.ts",
     "typecheck": "tsc --noEmit",
+    "lint": "bun lint --max-warnings 0",
+    "fmt": "bun fmt",
+    "fmt:check": "bun fmt --no-script --check",
     "test": "bun test",
     "eval": "bun src/cli.ts evaluate",
-    "check": "bun run typecheck && bun test && bun run eval --provider scripted"
+    "check": "bun run typecheck && bun run lint && bun run fmt:check && bun test && bun run eval --provider scripted"
   }
 }

@@ -164,7 +164,7 @@ export class GitHubClient implements GitHubPort {
    * https://docs.github.com/en/rest/pulls/artifacts#create-or-update-a-pull-request-artifact
    */
   async putArtifact(name: string, body: string, commitSha: string): Promise<number> {
-    const { data } = await this.write((request) =>
+    const reply: { data: unknown } = await this.write((request) =>
       this.octokit.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}", {
         ...this.target,
         pull_number: this.number,
@@ -175,7 +175,7 @@ export class GitHubClient implements GitHubPort {
         request,
       }),
     );
-    return (data as { number: number }).number;
+    return (reply.data as { number: number }).number;
   }
 
   private async all(

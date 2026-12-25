@@ -136,7 +136,7 @@ async function openCase(
     const repo = await GitRepo.fetchCommits(
       `https://github.com/${repository}.git`,
       [base, head],
-      process.env.GITHUB_TOKEN ?? null,
+      process.env["GITHUB_TOKEN"] ?? null,
       signal,
     );
     return { repo, base, head, dispose: () => repo.dispose() };
@@ -241,7 +241,7 @@ export async function runCase(
       wrongOutcomes.push(c.walkthrough ? "no walkthrough" : "walkthrough of a change that explains itself");
     return {
       wrongOutcomes,
-      ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()),
+      ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map<number, number>()),
       durationMs,
       result,
     };

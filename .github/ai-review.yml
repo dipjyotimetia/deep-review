@@ -2,6 +2,3 @@
 version: 1
 review:
   profile: balanced
-budget:
-  # The workflow allows 2 dollars. A call costs about one cent here, so fewer calls would end the review first.
-  max-model-calls: 240

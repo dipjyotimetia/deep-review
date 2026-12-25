@@ -47,7 +47,7 @@ async function json<T>(path: string, schema: z.ZodType<T>): Promise<T> {
 }
 
 /** https://github.com/review-bench/reviewbench: corpus/manifest.json and golden/ */
-async function* reviewBench(dir: string): AsyncGenerator<Draft> {
+async function* reviewBench(dir: string): AsyncGenerator<Draft, void> {
   const Manifest = z.array(
     z.object({
       nwo,
@@ -93,7 +93,7 @@ async function* reviewBench(dir: string): AsyncGenerator<Draft> {
 }
 
 /** https://github.com/withmartian/code-review-benchmark: offline/golden_comments/. Neither commits nor lines. */
-async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft> {
+async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft, void> {
   const Golden = z.array(
     z.object({
       pr_title: z.string(),
@@ -124,7 +124,7 @@ async function* martian(dir: string, lookup: Lookup): AsyncGenerator<Draft> {
 }
 
 /** https://huggingface.co/datasets/foundry-ai/swe-prbench: prs.jsonl and annotations/ */
-async function* swePrBench(dir: string): AsyncGenerator<Draft> {
+async function* swePrBench(dir: string): AsyncGenerator<Draft, void> {
   const Row = z.object({
     task_id: z.string().regex(/^[\w.-]+$/),
     repo: nwo,

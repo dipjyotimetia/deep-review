@@ -19,6 +19,17 @@ describe("configuration", () => {
     expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 80]);
     expect(parseConfig("budget: {max-cost-usd: 0.2}", { maxCostUsd: 0.01 }).budget["max-cost-usd"]).toBe(0.01);
   });
+  test("a larger budget comes with more calls, unless their number is written", () => {
+    const calls = (yaml: string, maxCostUsd?: number) =>
+      parseConfig(yaml, maxCostUsd === undefined ? {} : { maxCostUsd }).budget["max-model-calls"];
+    expect(calls("")).toBe(30);
+    expect(calls("budget: {max-cost-usd: 0.3}")).toBe(60);
+    // Pull request 4 ended at 80 calls with most of its 2 dollars left.
+    expect(calls("review: {profile: deep}", 2)).toBe(320);
+    expect(calls("", 0.01)).toBe(30);
+    expect(calls("", 25)).toBe(500);
+    expect(calls("budget: {max-model-calls: 40}", 2)).toBe(40);
+  });
   test.each([
     "budget: {max-cost: 1}",
     "review: {profile: turbo}",

@@ -36,7 +36,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 ## Decisions
 
-**Bun and TypeScript.** The bundle in `dist/` is committed, so using the action installs nothing and runs no package scripts. CI checks that it matches the source.
+**Bun and TypeScript.** Using the action installs nothing and runs no package scripts, because the bundle in `dist/` is part of every release. It is not on `main`, where it made each change megabytes larger and could differ from the source. The release workflow builds it from `main`, attests where it came from and tags a commit that adds it. So only release tags can be used as an action, and this repository's own review builds the bundle from `main` first.
 
 **Git objects instead of the files API.** The API stops at 3,000 files and cuts off long patches. A shallow bare fetch has neither limit. The cost is that very large repositories take longer to fetch.
 
@@ -53,6 +53,8 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 **The last request takes what is left.** Requests reserve their worst case, so near the end of a budget a request is often refused although its real cost would fit. That request is usually the second opinion on a critical finding, and without it the finding is dropped. A request may therefore run with a lower output limit, down to half. The reservation is still the worst case of what is actually sent. A reply that is cut off gets one more try with twice the limit.
 
 **Output limits include thinking.** `max-output-tokens` covers the model's reasoning too, so the defaults are higher than the JSON needs. Only used tokens are billed, but the full limit is reserved while a request runs.
+
+**More money brings more calls.** The call limit stops runaway loops, and the money is meant to be the limit that people set. When only `max-cost-usd` was raised, the calls ran out with most of the money left, and a large change stayed half reviewed. Unless `max-model-calls` is written, it now grows in proportion to the budget, up to 500. The time limit stays as it is, because it has to fit into the workflow's own.
 
 **No automatic model fallback.** When a model declines a request, that part is reported as not reviewed. Switching to another model silently would change the cost and send code to a model nobody chose.
 

@@ -70,7 +70,7 @@ test("telemetry is only sent when the workflow names a collector, and a broken o
   });
   status = 500;
   expect(await exportOtlp(report, target)).toContain("500");
-  server.stop(true);
+  await server.stop(true);
 });
 
 test("results of other linters become hypotheses on changed lines only", async () => {

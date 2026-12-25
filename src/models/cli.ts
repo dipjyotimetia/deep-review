@@ -45,11 +45,34 @@ const SHARED_ENV = [
 
 const failed = (what: string, retryable = false) => new ProviderError(what, "unbilled", retryable);
 
-function jsonLines(stdout: string): Record<string, any>[] {
+/** Only what we read. The tools are not ours, so every value is checked before it is used. */
+interface ToolEvent {
+  type?: unknown;
+  subtype?: unknown;
+  api_error_status?: unknown;
+  is_error?: unknown;
+  stop_reason?: unknown;
+  structured_output?: unknown;
+  usage?: Partial<
+    Record<
+      | "input_tokens"
+      | "output_tokens"
+      | "cache_read_input_tokens"
+      | "cache_creation_input_tokens"
+      | "cached_input_tokens"
+      | "cache_write_input_tokens",
+      unknown
+    >
+  >;
+  item?: { type?: unknown; text?: unknown };
+  data?: { content?: unknown; outputTokens?: unknown };
+}
+
+function jsonLines(stdout: string): ToolEvent[] {
   return stdout.split("\n").flatMap((line) => {
     if (!line.startsWith("{")) return [];
     try {
-      return [JSON.parse(line) as Record<string, any>];
+      return [JSON.parse(line) as ToolEvent];
     } catch {
       return [];
     }
@@ -153,9 +176,9 @@ const codex: Tool = {
   }),
   parse(stdout) {
     const events = jsonLines(stdout);
-    const items = events.filter((e) => e.type === "item.completed").map((e) => e.item as Record<string, any>);
+    const items = events.filter((e) => e.type === "item.completed").map((e) => e.item ?? {});
     // The tools are turned off. If a later version brings one back, its output must not reach a comment.
-    if (items.some((i) => !["agent_message", "reasoning", "error"].includes(i.type)))
+    if (items.some((i) => !["agent_message", "reasoning", "error"].includes(String(i.type))))
       throw new ProviderError("Codex used a tool, so its reply was thrown away", "ambiguous", false);
     const done = events.findLast((e) => e.type === "turn.completed");
     if (!done) {
@@ -165,10 +188,11 @@ const codex: Tool = {
       if (/usage limit|429|rate limit/i.test(message)) throw failed("The ChatGPT plan's usage limit was reached");
       throw failed("Codex gave no result");
     }
+    const text = items.findLast((i) => i.type === "agent_message")?.text;
     const cached = number(done.usage?.cached_input_tokens);
     const written = number(done.usage?.cache_write_input_tokens);
     return {
-      text: items.findLast((i) => i.type === "agent_message")?.text ?? "",
+      text: typeof text === "string" ? text : "",
       stop: "complete",
       usage: {
         input: Math.max(0, number(done.usage?.input_tokens) - cached - written),
@@ -227,7 +251,7 @@ const TOOLS = { "claude-code": claudeCode, codex, copilot } satisfies Partial<Re
 export type CliProviderId = keyof typeof TOOLS;
 
 export const cliInstalled = (id: CliProviderId): boolean =>
-  Bun.which(TOOLS[id].command, { PATH: process.env.PATH ?? "" }) !== null;
+  Bun.which(TOOLS[id].command, { PATH: process.env["PATH"] ?? "" }) !== null;
 export const cliCommand = (id: CliProviderId): string => TOOLS[id].command;
 
 /**

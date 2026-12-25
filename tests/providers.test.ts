@@ -225,7 +225,7 @@ describe("subscriptions", () => {
       `#!/bin/sh\nprintf '%s\\n' "$@" > ${path}.args\nenv > ${path}.env\ncat > ${path}.stdin\ncat ${path}.out\nexit ${code}\n`,
     );
     await chmod(path, 0o755);
-    process.env.PATH = `${dir}:${saved.PATH}`;
+    process.env["PATH"] = `${dir}:${saved["PATH"]}`;
     Object.assign(process.env, {
       DEEP_REVIEW_GITHUB_TOKEN: "do-not-pass",
       ANTHROPIC_API_KEY: "do-not-pass",
@@ -319,7 +319,7 @@ describe("subscriptions", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
   test("a missing command is a configuration error", () => {
-    process.env.PATH = dir;
+    process.env["PATH"] = dir;
     expect(() => new ProviderRouter(parseConfig(null, { provider: "codex" }), { keys: {} })).toThrow(
       'needs the "codex" command',
     );

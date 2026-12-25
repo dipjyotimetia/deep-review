@@ -20,16 +20,16 @@ export interface OtlpTarget {
 
 /** The standard OpenTelemetry variables. They come from the workflow, never from a file in the repository. */
 export function otlpTarget(env: Record<string, string | undefined>): OtlpTarget | null {
-  const base = env.OTEL_EXPORTER_OTLP_ENDPOINT?.replace(/\/+$/, "");
-  const traces = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || (base && `${base}/v1/traces`);
-  const metrics = env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT || (base && `${base}/v1/metrics`);
+  const base = env["OTEL_EXPORTER_OTLP_ENDPOINT"]?.replace(/\/+$/, "");
+  const traces = env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] || (base && `${base}/v1/traces`);
+  const metrics = env["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] || (base && `${base}/v1/metrics`);
   if (!traces || !metrics) return null;
   const headers: Record<string, string> = {};
-  for (const pair of (env.OTEL_EXPORTER_OTLP_HEADERS ?? "").split(",")) {
+  for (const pair of (env["OTEL_EXPORTER_OTLP_HEADERS"] ?? "").split(",")) {
     const at = pair.indexOf("=");
     if (at > 0) headers[pair.slice(0, at).trim()] = decodeURIComponent(pair.slice(at + 1).trim());
   }
-  return { traces, metrics, headers, service: env.OTEL_SERVICE_NAME || "deep-review" };
+  return { traces, metrics, headers, service: env["OTEL_SERVICE_NAME"] || "deep-review" };
 }
 
 /** Timings, counts and the pull request number. No titles, paths, prompts or source code. */

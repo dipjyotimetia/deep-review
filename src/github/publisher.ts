@@ -4,7 +4,7 @@ import type { Telemetry } from "../telemetry/telemetry.ts";
 import type { Answer, FixedFinding } from "../orchestrator/revalidate.ts";
 import { safeCode, safeInline } from "../security/text.ts";
 import { ARTIFACT_NAME } from "../walkthrough/render.ts";
-import { knownFindings, markDone, markHeard, previousSummary, type Closed, type KnownFinding } from "./metadata.ts";
+import { knownFindings, markDone, markHeard, previousSummary, type KnownFinding } from "./metadata.ts";
 import { GitHubError, type GitHubPort } from "./port.ts";
 import { renderFinding } from "./render.ts";
 import type { Decision } from "./replies.ts";
@@ -131,7 +131,7 @@ export async function publishFollowUps(
     ...decided.map(({ finding, kind, author }) => ({
       finding,
       note: `**${CLOSING[kind]}**, decided by ${safeCode(author)}.`,
-      how: { closed: kind as Closed },
+      how: { closed: kind },
     })),
     ...answers
       .filter((a) => a.withdrawn)

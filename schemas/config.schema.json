@@ -377,6 +377,7 @@
         },
         "max-model-calls": {
           "default": 30,
+          "description": "Unless it is written, it grows with max-cost-usd",
           "type": "integer",
           "minimum": 1,
           "maximum": 500

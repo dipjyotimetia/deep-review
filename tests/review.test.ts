@@ -874,8 +874,8 @@ describe("measuring", () => {
   });
 });
 
-describe("evaluation cases", async () => {
-  const cases = await loadCases(join(import.meta.dir, "../evals/cases"));
+const cases = await loadCases(join(import.meta.dir, "../evals/cases"));
+describe("evaluation cases", () => {
   test.concurrent.each(cases.map((c) => [c.id, c] as const))(
     "%s",
     async (_, c) => {
