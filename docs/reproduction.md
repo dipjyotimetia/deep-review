@@ -37,7 +37,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-      - if: steps.review.outputs.reproduction-plan-path != ''
+      # The review job fails when something critical is open, and that is when this matters most.
+      - if: ${{ !cancelled() && steps.review.outputs.reproduction-plan-path != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reproduction-plan
@@ -46,7 +47,7 @@ jobs:
 
   reproduce:
     needs: review
-    if: needs.review.outputs.plan != ''
+    if: ${{ !cancelled() && needs.review.outputs.plan != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: { contents: read }
@@ -66,6 +67,7 @@ jobs:
 
   confirm:
     needs: reproduce
+    if: ${{ !cancelled() && needs.reproduce.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read, pull-requests: write }
