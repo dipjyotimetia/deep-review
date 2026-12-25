@@ -1,4 +1,4 @@
-import { parseDocument } from "yaml";
+import { parseDocument, type YAMLError } from "yaml";
 import * as z from "zod/v4";
 import { crossVendor, DEFAULT_MODELS, isSubscription, PROVIDERS, type ProviderId } from "../models/catalog.ts";
 import { sha256 } from "../security/hash.ts";
@@ -57,15 +57,22 @@ function merge(under: Json, over: Json): Json {
   return out;
 }
 
+/** The parser's own message quotes the lines around the mistake, and those must not get into a log or a report. */
+function describeYamlError({ code, linePos }: YAMLError): string {
+  const at = linePos?.[0];
+  return `Invalid YAML: ${code.toLowerCase().replaceAll("_", " ")}${at ? ` at line ${at.line}, column ${at.col}` : ""}`;
+}
+
 export function parseConfig(yamlText: string | null, overrides: ConfigOverrides = {}): Config {
   let raw: unknown = {};
   if (yamlText?.trim()) {
-    const doc = parseDocument(yamlText, { merge: false });
-    if (doc.errors.length > 0) throw new ConfigError(`Invalid YAML: ${doc.errors[0]!.message}`);
+    // Its warnings quote the file and go straight to the log.
+    const doc = parseDocument(yamlText, { merge: false, logLevel: "error" });
+    if (doc.errors.length > 0) throw new ConfigError(describeYamlError(doc.errors[0]!));
     try {
       raw = doc.toJS({ maxAliasCount: 20 }) ?? {};
-    } catch (error) {
-      throw new ConfigError(`Invalid YAML: ${(error as Error).message}`);
+    } catch {
+      throw new ConfigError("Invalid YAML: an alias is unknown or used too often");
     }
   }
   if (!isObject(raw)) throw new ConfigError("The configuration must be a YAML mapping");

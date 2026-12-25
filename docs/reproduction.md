@@ -23,9 +23,11 @@ There is no network in the sandbox, so the image must hold the runtime and every
 Three jobs, so that no job has both credentials and code that runs:
 
 ```yaml
+permissions: {}
 jobs:
   review:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions: { contents: read, pull-requests: write }
     outputs:
       plan: ${{ steps.review.outputs.reproduction-plan-path }}
@@ -65,6 +67,7 @@ jobs:
   confirm:
     needs: reproduce
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: { contents: read, pull-requests: write }
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

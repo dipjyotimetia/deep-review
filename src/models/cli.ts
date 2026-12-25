@@ -20,6 +20,8 @@ interface Tool {
   command: string;
   /** Sign-in and location settings that the tool may see. Nothing else from our environment is passed on. */
   env: string[];
+  /** Those of them that are credentials, so that the log can mask them. */
+  secrets: string[];
   /** Tokens that the tool adds to every prompt. */
   overhead: number;
   job(request: ModelRequest<unknown>, schema: object, schemaFile: string): Job;
@@ -84,6 +86,7 @@ const number = (n: unknown): number => (typeof n === "number" && n >= 0 ? n : 0)
 const claudeCode: Tool = {
   command: "claude",
   env: ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"],
+  secrets: ["CLAUDE_CODE_OAUTH_TOKEN"],
   overhead: 1500,
   job: (r, schema) => ({
     stdin: r.user,
@@ -151,6 +154,7 @@ const CODEX_FEATURES_OFF = [
 const codex: Tool = {
   command: "codex",
   env: ["CODEX_HOME"],
+  secrets: [],
   overhead: 12_000,
   job: (r, _schema, schemaFile) => ({
     stdin: r.user,
@@ -207,6 +211,7 @@ const codex: Tool = {
 const copilot: Tool = {
   command: "copilot",
   env: ["COPILOT_GITHUB_TOKEN", "COPILOT_HOME", "COPILOT_GH_HOST"],
+  secrets: ["COPILOT_GITHUB_TOKEN"],
   overhead: 6000,
   job: (r, schema) => ({
     // Copilot has no separate system prompt and no schema option. The gateway checks the reply either way.
@@ -249,6 +254,7 @@ const copilot: Tool = {
 
 const TOOLS = { "claude-code": claudeCode, codex, copilot } satisfies Partial<Record<ProviderId, Tool>>;
 export type CliProviderId = keyof typeof TOOLS;
+export const SIGN_IN_SECRETS: string[] = Object.values(TOOLS).flatMap((tool) => tool.secrets);
 
 export const cliInstalled = (id: CliProviderId): boolean =>
   Bun.which(TOOLS[id].command, { PATH: process.env["PATH"] ?? "" }) !== null;

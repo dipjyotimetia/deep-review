@@ -1,3 +1,4 @@
+import { decoded } from "../security/text.ts";
 import type { ReviewReport } from "./report.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -27,7 +28,7 @@ export function otlpTarget(env: Record<string, string | undefined>): OtlpTarget 
   const headers: Record<string, string> = {};
   for (const pair of (env["OTEL_EXPORTER_OTLP_HEADERS"] ?? "").split(",")) {
     const at = pair.indexOf("=");
-    if (at > 0) headers[pair.slice(0, at).trim()] = decodeURIComponent(pair.slice(at + 1).trim());
+    if (at > 0) headers[pair.slice(0, at).trim()] = decoded(pair.slice(at + 1).trim());
   }
   return { traces, metrics, headers, service: env["OTEL_SERVICE_NAME"] || "deep-review" };
 }

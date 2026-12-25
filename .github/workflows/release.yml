@@ -10,20 +10,21 @@ on:
       version:
         description: Version to release from main, such as 1.2.3
         required: true
-permissions:
-  contents: read
+permissions: {}
+env:
+  MAIN: ${{ github.event.repository.default_branch }}
 concurrency:
   group: release
 jobs:
-  release:
+  # Runs the code of dependencies, so it cannot write or sign anything.
+  build:
+    name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    env:
-      MAIN: ${{ github.event.repository.default_branch }}
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +33,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Version
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED: ${{ inputs.version || github.ref_name }}
@@ -56,9 +58,11 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=v$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
+          no-cache: true
       - run: 'sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json'
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
@@ -74,6 +78,41 @@ jobs:
           output-file: sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist
+            deep-review-*.tar.gz
+            SHA256SUMS
+            sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 7 # as long as "Re-run failed jobs" should work
+  # Only uses git, gh and jq on what the first job built.
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # pushes the tag and the version, creates the release
+      id-token: write # signs the attestation
+      attestations: write # stores it
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: v${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Files arrived complete
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          cd dist && sha256sum --check --strict SHA256SUMS
       # The files in dist/ too, because those are what the tag runs.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -86,6 +125,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Not taken from the first job, which runs code of dependencies.
+          sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" package.json
           git add --force dist package.json
           git commit --quiet --message "Release $TAG"
           git tag --force "$TAG"

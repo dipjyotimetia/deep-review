@@ -23,6 +23,9 @@ const GONE = /not our ref|unadvertised object|couldn't find remote ref|no such r
 const FETCH_ATTEMPTS = 3;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
+/** The credential as git sends it. The runner has to mask this form too. */
+export const basicCredential = (token: string): string => Buffer.from(`x-access-token:${token}`).toString("base64");
+
 /**
  * Reads source as git objects and never checks it out, so nothing in a pull request
  * can reach the filesystem, run a hook, or escape through a symlink.
@@ -54,7 +57,7 @@ export class GitRepo {
     for (const sha of shas)
       if (!SHA.test(sha)) throw new GitError("Refusing to fetch something that is not a commit SHA");
     const dir = await mkdtemp(join(tmpdir(), "deep-review-"));
-    const auth = token ? `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` : null;
+    const auth = token ? `AUTHORIZATION: basic ${basicCredential(token)}` : null;
     const repo = new GitRepo(dir, true, auth, signal);
     try {
       await repo.run(["init", "--bare", "--quiet", "."]);

@@ -28,7 +28,7 @@ export class Telemetry {
   constructor(
     /** Set by the caller. Wins over the configuration file. */
     private readonly forced: LogLevel | null = null,
-    private readonly write: (line: string) => void = (line) => console.error(line),
+    private readonly write: (line: string, level: LogLevel) => void = (line) => console.error(line),
   ) {}
 
   configure(level: LogLevel): void {
@@ -37,7 +37,7 @@ export class Telemetry {
 
   log(level: LogLevel, message: string, fields: Record<string, string | number | boolean | null> = {}): void {
     if (LEVELS.indexOf(level) < LEVELS.indexOf(this.forced ?? this.configured)) return;
-    this.write(JSON.stringify({ time: new Date().toISOString(), level, message, ...fields }));
+    this.write(JSON.stringify({ time: new Date().toISOString(), level, message, ...fields }), level);
   }
 
   count(name: string, by = 1): void {
