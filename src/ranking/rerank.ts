@@ -2,6 +2,7 @@ import rerankerPrompt from "../../prompts/reranker.md" with { type: "text" };
 import type { Config } from "../config/schema.ts";
 import { RerankSchema, SEVERITY_RANK, type ApprovedFinding } from "../contracts.ts";
 import type { ModelGateway } from "../models/gateway.ts";
+import { roleSettings } from "../models/provider.ts";
 import { untrusted } from "../reviewers/prompt.ts";
 
 /**
@@ -9,13 +10,10 @@ import { untrusted } from "../reviewers/prompt.ts";
  * Any other answer is ignored, and the deterministic order stands.
  */
 export async function semanticRerank(findings: ApprovedFinding[], gateway: ModelGateway, config: Config): Promise<{ kept: ApprovedFinding[]; duplicates: ApprovedFinding[] }> {
-  const role = config.models.reranker;
   const reply = await gateway.call(
     {
       task: "rerank",
-      model: role.model,
-      effort: role.effort,
-      maxOutputTokens: role["max-output-tokens"],
+      ...roleSettings(config.models.reranker),
       system: rerankerPrompt,
       cacheSystem: false,
       user: untrusted(

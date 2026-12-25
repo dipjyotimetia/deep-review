@@ -15,7 +15,10 @@ export interface ReviewReport {
   snapshot: ReviewSnapshot | null;
   startedAt: string;
   durationMs: number;
+  /** Billed per token. */
   costMicros: number;
+  /** Used from a plan, at API list prices. Not a bill. */
+  subscriptionMicros: number;
   coverage: Coverage | null;
   findings: {
     discovered: number;
@@ -25,6 +28,8 @@ export interface ReviewReport {
     alreadyReported: number;
     published: number;
     overflow: number;
+    /** Earlier findings that this review found fixed. */
+    fixed: number;
     bySeverity: Record<Severity, number>;
   } | null;
   budget: BudgetController["state"] | null;
@@ -42,7 +47,7 @@ export function buildReport(
   result: PipelineResult | null = null,
 ): ReviewReport {
   const durationMs = Date.now() - telemetry.startedAt;
-  const costMicros = result?.budget.spentMicros ?? 0;
+  const costMicros = (result?.budget.spentMicros ?? 0) - telemetry.subscriptionMicros;
   const count = (test: (r: FindingRecord) => boolean) => result?.records.filter(test).length ?? 0;
   const published = result?.publish.length ?? 0;
   return {
@@ -54,6 +59,7 @@ export function buildReport(
     startedAt: new Date(telemetry.startedAt).toISOString(),
     durationMs,
     costMicros,
+    subscriptionMicros: telemetry.subscriptionMicros,
     coverage: result?.coverage ?? null,
     findings: result && {
       discovered: result.records.length,
@@ -63,6 +69,7 @@ export function buildReport(
       alreadyReported: count((r) => r.gate === "already-reported"),
       published,
       overflow: result.overflow.length,
+      fixed: result.fixed.length,
       bySeverity: {
         critical: result.publish.filter((f) => f.finalSeverity === "critical").length,
         high: result.publish.filter((f) => f.finalSeverity === "high").length,

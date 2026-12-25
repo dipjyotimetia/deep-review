@@ -24,6 +24,8 @@ const PROFILE_OVERRIDES: Record<Profile, Json> = {
 
 export interface ConfigOverrides {
   profile?: string;
+  /** Sets models.provider. */
+  provider?: string;
   maxCostUsd?: number;
 }
 
@@ -60,6 +62,7 @@ export function parseConfig(yamlText: string | null, overrides: ConfigOverrides 
   }
   let merged = merge(PROFILE_OVERRIDES[profile as Profile], raw);
   merged = merge(merged, { review: { profile } });
+  if (overrides.provider !== undefined) merged = merge(merged, { models: { provider: overrides.provider } });
   if (overrides.maxCostUsd !== undefined) merged = merge(merged, { budget: { "max-cost-usd": overrides.maxCostUsd } });
 
   const result = ConfigSchema.safeParse(merged);

@@ -10,8 +10,20 @@ inputs:
     description: Token that can read contents and write pull request comments
     required: true
   anthropic-api-key:
-    description: Anthropic API key. The review is skipped when it is empty.
-    required: true
+    description: Anthropic API key, for the provider "anthropic". Without credentials the review is skipped.
+    default: ""
+  openai-api-key:
+    description: OpenAI API key, for the provider "openai"
+    default: ""
+  gemini-api-key:
+    description: Gemini API key, for the provider "gemini"
+    default: ""
+  openai-compatible-api-key:
+    description: Key for the server at models.base-url, for the provider "openai-compatible"
+    default: ""
+  provider:
+    description: anthropic, openai, gemini, openai-compatible, claude-code, codex or copilot. Overrides the configuration file.
+    default: ""
   profile:
     description: economy, balanced or deep. Overrides the configuration file.
     default: ""
@@ -21,6 +33,9 @@ inputs:
   config-path:
     description: Path of the configuration file. It is always read from the target branch.
     default: .github/ai-review.yml
+  sarif-files:
+    description: SARIF files or directories from other tools, one per line. Results on changed lines are judged like any other finding.
+    default: ""
   bot-login:
     description: Account that owns the comments. Change it when github-token belongs to a GitHub App or a user.
     default: github-actions[bot]
@@ -39,11 +54,17 @@ outputs:
     description: Number of findings published by this run
     value: ${{ steps.review.outputs.findings }}
   cost-usd:
-    description: Model cost of this run
+    description: Model cost of this run. Usage that a subscription covers is not included.
     value: ${{ steps.review.outputs.cost-usd }}
   report-path:
     description: JSON report with every decision. It contains no source code.
     value: ${{ steps.review.outputs.report-path }}
+  sarif-path:
+    description: Verified findings as SARIF 2.1.0. Empty when nothing was reviewed.
+    value: ${{ steps.review.outputs.sarif-path }}
+  reproduction-plan-path:
+    description: Tests for the reproduce action. Empty when there is nothing to run.
+    value: ${{ steps.review.outputs.reproduction-plan-path }}
 
 runs:
   using: composite
@@ -59,9 +80,14 @@ runs:
       env:
         DEEP_REVIEW_GITHUB_TOKEN: ${{ inputs.github-token }}
         DEEP_REVIEW_ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        DEEP_REVIEW_OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        DEEP_REVIEW_GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        DEEP_REVIEW_OPENAI_COMPATIBLE_API_KEY: ${{ inputs.openai-compatible-api-key }}
+        DEEP_REVIEW_PROVIDER: ${{ inputs.provider }}
         DEEP_REVIEW_PROFILE: ${{ inputs.profile }}
         DEEP_REVIEW_MAX_COST_USD: ${{ inputs.max-cost-usd }}
         DEEP_REVIEW_CONFIG_PATH: ${{ inputs.config-path }}
+        DEEP_REVIEW_SARIF_FILES: ${{ inputs.sarif-files }}
         DEEP_REVIEW_BOT_LOGIN: ${{ inputs.bot-login }}
         DEEP_REVIEW_DRY_RUN: ${{ inputs.dry-run }}
         DEEP_REVIEW_FORCE: ${{ inputs.force }}

@@ -1,11 +1,14 @@
 import type * as z from "zod/v4";
 import type { TokenUsage } from "../budget/pricing.ts";
+import type { Config } from "../config/schema.ts";
+import type { ProviderId } from "./catalog.ts";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ModelRequest<T> {
   /** What the call is for. Used in metrics and by the scripted provider. */
-  task: "generate" | "direct-review" | "counterexample" | "judge" | "second-judge" | "rerank";
+  task: "generate" | "direct-review" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "match";
+  provider: ProviderId;
   model: string;
   effort: Effort;
   maxOutputTokens: number;
@@ -15,6 +18,14 @@ export interface ModelRequest<T> {
   user: string;
   schema: z.ZodType<T>;
 }
+
+/** The part of a request that comes from the configuration. */
+export const roleSettings = (role: Config["models"]["judge"]) => ({
+  provider: role.provider,
+  model: role.model,
+  effort: role.effort,
+  maxOutputTokens: role["max-output-tokens"],
+});
 
 export interface ModelReply {
   text: string;
@@ -36,6 +47,14 @@ export class ProviderError extends Error {
   ) {
     super(message);
   }
+}
+
+/** For providers that only tell us an HTTP status. Bodies can quote the request, so they are never kept. */
+export function statusError(status: number, retryAfterSeconds = 0): ProviderError {
+  if (status === 401 || status === 403) return new ProviderError("The API key was rejected", "unbilled", false);
+  if (status === 429) return new ProviderError("Rate limited", "unbilled", true, retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : null);
+  if (status >= 500) return new ProviderError(`Provider error ${status}`, "ambiguous", true);
+  return new ProviderError(`Provider error ${status}`, "unbilled", false);
 }
 
 export interface ModelProvider {

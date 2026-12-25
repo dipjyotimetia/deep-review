@@ -9,11 +9,30 @@ cases/<id>/
   case.json   title, reference defects and scripted replies
 ```
 
+Instead of `base/` and `head/`, `case.json` can name a public repository and two commits in `source`. They are fetched when the case runs.
+
 A defect is found when a comment lands on the same file and side, within two lines. Every other comment is a false positive. A case without defects is a clean change.
 
 `scripted` holds prepared model replies for `--provider scripted`. Leave it out for cases that are only meant for real models.
 
-To use another dataset, convert it to this layout and pass `--dataset DIR`. There are no importers for ReviewBench, CRJudgeBench or Martian Code Review Bench yet.
+## Public benchmarks
+
+```sh
+export GITHUB_TOKEN=...      # to look up commits
+git clone https://github.com/review-bench/ReviewBench
+bun src/cli.ts import --format reviewbench --input ReviewBench --output evals/reviewbench --limit 20
+bun run eval --provider anthropic --dataset evals/reviewbench --match-provider openai
+```
+
+| Format | Reads | Notes |
+|---|---|---|
+| `reviewbench` | [ReviewBench](https://github.com/review-bench/ReviewBench) (MIT) | Keeps confirmed defects that the pull request introduced or made worse |
+| `martian` | [Martian Code Review Bench](https://github.com/withmartian/code-review-benchmark) (MIT) | Defects have no position. Commits are looked up, so a pull request that was pushed to later differs from the original |
+| `swe-prbench` | SWE-PRBench (CC BY 4.0) | Human review comments, not confirmed defects. A comment without a match is not proof of a false positive |
+
+A defect without a position is compared by a model. Use `--match-provider` to pick one that is not being measured. That costs extra and is not part of the reported cost.
+
+These sets also count style, tests and documentation, which this reviewer leaves out on purpose. Expect lower recall than the pipeline is aiming for. AACR-Bench and CRJudgeBench have no importer: their file formats could not be confirmed.
 
 ## Reading the numbers
 

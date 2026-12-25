@@ -156,6 +156,13 @@ export class GitRepo {
     }
   }
 
+  /** Writes a commit's files to an empty directory. Only for the sandbox: the review itself never needs this. */
+  async exportTree(sha: string, dir: string): Promise<void> {
+    if (!SHA.test(sha) || !this.temporary) throw new GitError("Only a fetched commit can be exported");
+    await this.run(["read-tree", sha]);
+    await this.run([`--work-tree=${dir}`, "checkout-index", "--all", "--force", `--prefix=${dir}/`]);
+  }
+
   /** Whole-word, literal search for any of the given identifiers. */
   async grep(sha: string, words: string[], maxPerFile = 20): Promise<GrepHit[]> {
     const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));

@@ -13,12 +13,21 @@ export interface PullRequest {
   /** Null when the fork was deleted. */
   headRepoId: number | null;
   labels: string[];
+  /** Anyone can read the repository. */
+  isPublic: boolean;
 }
 
 export interface Comment {
   id: number;
   author: string;
   body: string;
+}
+
+export interface ReviewThread {
+  id: string;
+  /** The comment that started it. */
+  commentId: number;
+  resolved: boolean;
 }
 
 export interface InlineComment {
@@ -50,4 +59,7 @@ export interface GitHubPort {
   createReview(commitSha: string, body: string, comments: InlineComment[]): Promise<void>;
   createIssueComment(body: string): Promise<void>;
   updateIssueComment(id: number, body: string): Promise<void>;
+  updateReviewComment(id: number, body: string): Promise<void>;
+  reviewThreads(): Promise<ReviewThread[]>;
+  resolveThread(id: string): Promise<void>;
 }

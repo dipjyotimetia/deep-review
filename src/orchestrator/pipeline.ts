@@ -1,5 +1,6 @@
 import picomatch from "picomatch";
 import { analyseUnit } from "../analysis/static.ts";
+import { analyseTypes } from "../analysis/typed.ts";
 import { buildUnits } from "../analysis/units.ts";
 import { BudgetController, BudgetExhausted } from "../budget/controller.ts";
 import { PriceTable } from "../budget/pricing.ts";
@@ -26,6 +27,11 @@ import type { ModelProvider } from "../models/provider.ts";
 import { applyLimits, applyPolicy, byImportance } from "../policy/publication.ts";
 import { cluster, sameIssue, type Issue } from "../ranking/dedupe.ts";
 import { semanticRerank } from "../ranking/rerank.ts";
+import { linterFindings, type LinterResult } from "../report/sarif-import.ts";
+import type { KnownFinding } from "../github/metadata.ts";
+import { findFixed, type FixedFinding } from "./revalidate.ts";
+import type { Plan } from "../reproduce/contracts.ts";
+import { writeTests } from "../reproduce/plan.ts";
 import { Retriever, type EvidenceBundle } from "../retrieval/retriever.ts";
 import { generateFindings, packageUnits, planPasses, type GenerationContext, type WorkPackage } from "../reviewers/generate.ts";
 import { EvidenceRenderer } from "../reviewers/prompt.ts";
@@ -62,7 +68,11 @@ export interface PipelineInput {
   /** Head commit of the last complete review. Only what changed since then is reviewed. */
   since?: string | null;
   /** Findings that already have a comment. */
-  known?: (Issue & { fingerprint: string })[];
+  known?: KnownFinding[];
+  /** Those of them that nobody has resolved yet. They are checked again. */
+  open?: KnownFinding[];
+  /** Results of linters that ran elsewhere. */
+  linters?: LinterResult[];
   features?: Features;
   retryBackoffMs?: number;
 }
@@ -84,6 +94,9 @@ export interface PipelineResult {
   statusReasons: string[];
   publish: ApprovedFinding[];
   overflow: ApprovedFinding[];
+  fixed: FixedFinding[];
+  /** Tests that could show published findings. */
+  tests: Plan["tests"];
   records: FindingRecord[];
   coverage: Coverage;
   budget: BudgetController["state"];
@@ -152,6 +165,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
         const bundle = bundles.get(unit.id);
         if (bundle) collect(analyseUnit(unit, bundle));
       }
+      if (config.verification["type-analysis"]) collect(await analyseTypes(units, bundles, repo, snapshot.headSha, telemetry, signal));
+      collect(linterFindings(input.linters ?? [], units, bundles));
     });
   }
   const discovery = await telemetry.span("llm.generate", () =>
@@ -228,6 +243,17 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     });
   });
 
+  // --- Earlier findings ---------------------------------------------------
+  const fixed: FixedFinding[] = [];
+  if (input.open?.length && config.review["resolve-fixed"]) {
+    try {
+      await telemetry.span("findings.revalidate", () => findFixed(input.open!, { repo, headSha: snapshot.headSha, gateway, config, excluded: excludes(config) }, fixed));
+    } catch (error) {
+      // They stay open, which is what the comment already says.
+      telemetry.log("info", "earlier findings were not checked again", { reason: interruption(error, signal) });
+    }
+  }
+
   // --- Policy, ranking and limits -----------------------------------------
   let approved: ApprovedFinding[] = [];
   await telemetry.span("policy.evaluate", async () => {
@@ -256,6 +282,20 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     }
   });
   const { publish, overflow } = applyLimits(approved, config);
+
+  const tests: Plan["tests"] = [];
+  if (config.reproduction.enabled) {
+    const context = (f: ApprovedFinding) => {
+      const bundle = bundles.get(f.unitId);
+      return bundle ? [...bundle.change, ...bundle.context] : [];
+    };
+    try {
+      await telemetry.span("reproduction.write", () => writeTests(publish, context, gateway, renderer, config, tests));
+    } catch (error) {
+      // A finding does not depend on its test.
+      telemetry.log("info", "some tests were not written", { reason: interruption(error, signal) });
+    }
+  }
   for (const f of publish) record(f, "published", "", f.verdict.decision_reason);
   for (const f of overflow) record(f, "overflow", "limit", "over the comment limit");
 
@@ -271,6 +311,8 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
     statusReasons: [...partial],
     publish,
     overflow,
+    fixed,
+    tests,
     records,
     coverage,
     budget: budget.state,

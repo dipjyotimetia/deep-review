@@ -4,6 +4,7 @@ import type { Config, Profile } from "../config/schema.ts";
 import { GenerationSchema, type Candidate, type Category, type ChangeUnit, type Evidence, type GeneratedFinding } from "../contracts.ts";
 import { estimateTokens } from "../evidence/store.ts";
 import type { ModelGateway } from "../models/gateway.ts";
+import { roleSettings } from "../models/provider.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
 import { redactSecrets, revealInvisible } from "../security/text.ts";
 import { LENSES, packsFor } from "./packs.ts";
@@ -68,7 +69,6 @@ export async function generateFindings(
   role: "generator" | "direct-reviewer",
   ctx: GenerationContext,
 ): Promise<Omit<Candidate, "id">[]> {
-  const settings = ctx.config.models[role];
   const code = pkg.evidence.map((e) => e.content).join("\n");
   const packs = packsFor(pkg.units, code);
   const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(0, 2000);
@@ -88,9 +88,7 @@ export async function generateFindings(
   const reply = await ctx.gateway.call(
     {
       task: role === "generator" ? "generate" : "direct-review",
-      model: settings.model,
-      effort: settings.effort,
-      maxOutputTokens: settings["max-output-tokens"],
+      ...roleSettings(ctx.config.models[role]),
       system: systemPrompt(ctx.rulesText),
       cacheSystem: ctx.cacheSystem,
       user,

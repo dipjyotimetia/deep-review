@@ -7,6 +7,10 @@ on:
         type: choice
         options: [full, all, baseline, context, verified, judged, adversarial, single-strong]
         default: full
+      provider:
+        type: choice
+        options: [anthropic, openai, gemini]
+        default: anthropic
 permissions:
   contents: read
 jobs:
@@ -21,10 +25,13 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run eval --provider anthropic --experiment "$EXPERIMENT"
+      - run: bun run eval --provider "$PROVIDER" --experiment "$EXPERIMENT"
         env:
           EXPERIMENT: ${{ inputs.experiment }}
+          PROVIDER: ${{ inputs.provider }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation

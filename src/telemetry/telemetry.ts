@@ -20,6 +20,9 @@ export class Telemetry {
   readonly counters: Record<string, number> = {};
   readonly models: Record<string, TokenUsage & { calls: number; costMicros: number }> = {};
 
+  /** The part of the budget that a subscription covers instead of a bill. */
+  subscriptionMicros = 0;
+
   private configured: LogLevel = "info";
 
   constructor(

@@ -2,7 +2,9 @@ import type { ApprovedFinding, ReviewSnapshot } from "../contracts.ts";
 import { sameIssue } from "../ranking/dedupe.ts";
 import { issueOf } from "../orchestrator/pipeline.ts";
 import type { EvidenceStoreView } from "../telemetry/report.ts";
-import { knownFindings, previousSummary, type KnownFinding } from "./metadata.ts";
+import type { FixedFinding } from "../orchestrator/revalidate.ts";
+import { safeInline } from "../security/text.ts";
+import { knownFindings, markFixed, previousSummary, type KnownFinding } from "./metadata.ts";
 import { GitHubError, type GitHubPort } from "./port.ts";
 import { renderFinding } from "./render.ts";
 
@@ -58,7 +60,7 @@ export async function publishFindings(
       await github.createReview(
         snapshot.headSha,
         `Deep Review: ${missing.length} verified finding${missing.length === 1 ? "" : "s"}.`,
-        missing.map((f) => ({ path: f.anchor.path, line: f.anchor.line, side: f.anchor.side, body: renderFinding(f, evidence) })),
+        missing.map((f) => ({ path: f.anchor.path, line: f.anchor.line, side: f.anchor.side, body: renderFinding(f, evidence, snapshot.headSha) })),
       );
       return { posted: [...sent, ...missing], alreadyThere, unattached: [] };
     } catch (error) {
@@ -69,6 +71,35 @@ export async function publishFindings(
       await Bun.sleep(pauseMs);
     }
   }
+}
+
+/**
+ * Notes the fix in the comment itself, then resolves the thread. GitHub only lets a workflow token resolve
+ * threads when it also has `contents: write`, so without that the note is all there is.
+ */
+export async function publishFixed(github: GitHubPort, fixed: FixedFinding[], headSha: string): Promise<{ marked: number; resolved: number }> {
+  if (fixed.length === 0) return { marked: 0, resolved: 0 };
+  const [comments, threads] = await Promise.all([github.reviewComments(), github.reviewThreads().catch(() => [])]);
+  let marked = 0;
+  let resolved = 0;
+  for (const { finding, reason } of fixed) {
+    const comment = comments.find((c) => c.id === finding.commentId);
+    const body = comment && markFixed(comment.body, `**Fixed in ${headSha.slice(0, 7)}.** ${safeInline(reason, 300)}`, headSha);
+    if (!body) continue;
+    try {
+      // Setting the same text twice changes nothing, so this needs no reconciliation.
+      await github.updateReviewComment(finding.commentId, body);
+      marked++;
+      const thread = threads.find((t) => t.commentId === finding.commentId);
+      if (thread && !thread.resolved) {
+        await github.resolveThread(thread.id);
+        resolved++;
+      }
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error;
+    }
+  }
+  return { marked, resolved };
 }
 
 /** One summary comment per pull request, updated in place. */

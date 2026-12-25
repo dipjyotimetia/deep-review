@@ -1,5 +1,5 @@
 import { getOctokit } from "@actions/github";
-import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest } from "./port.ts";
+import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest, type ReviewThread } from "./port.ts";
 
 const READ_ATTEMPTS = 3;
 const TIMEOUT_MS = 20_000;
@@ -34,6 +34,8 @@ export class GitHubClient implements GitHubPort {
       baseRepoId: data.base.repo.id,
       headRepoId: data.head.repo?.id ?? null,
       labels: data.labels.map((l) => l.name),
+      // Unknown counts as public, which is the careful answer.
+      isPublic: data.base.repo.private !== true,
     };
   }
 
@@ -64,6 +66,29 @@ export class GitHubClient implements GitHubPort {
 
   async updateIssueComment(id: number, body: string): Promise<void> {
     await this.write((request) => this.octokit.rest.issues.updateComment({ ...this.target, comment_id: id, body, request }));
+  }
+
+  async updateReviewComment(id: number, body: string): Promise<void> {
+    await this.write((request) => this.octokit.rest.pulls.updateReviewComment({ ...this.target, comment_id: id, body, request }));
+  }
+
+  /** Threads only exist in the GraphQL API. */
+  async reviewThreads(): Promise<ReviewThread[]> {
+    const out: ReviewThread[] = [];
+    for (let after: string | null = null; ; ) {
+      const page: ThreadsPage = await this.read((request) => this.octokit.graphql<ThreadsPage>(THREADS, { ...this.target, number: this.number, after, request }));
+      const { nodes, pageInfo } = page.repository.pullRequest.reviewThreads;
+      for (const t of nodes) {
+        const commentId = t.comments.nodes[0]?.databaseId;
+        if (commentId) out.push({ id: t.id, commentId, resolved: t.isResolved });
+      }
+      if (!pageInfo.hasNextPage) return out;
+      after = pageInfo.endCursor;
+    }
+  }
+
+  async resolveThread(id: string): Promise<void> {
+    await this.write((request) => this.octokit.graphql("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }", { id, request }));
   }
 
   private async all(
@@ -101,8 +126,32 @@ export class GitHubClient implements GitHubPort {
   }
 }
 
+interface ThreadsPage {
+  repository: {
+    pullRequest: {
+      reviewThreads: {
+        nodes: { id: string; isResolved: boolean; comments: { nodes: { databaseId: number | null }[] } }[];
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      };
+    };
+  };
+}
+
+const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
+
 function toGitHubError(error: unknown): GitHubError {
   const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : null;
+  // GraphQL answers with status 200 and a list of errors.
+  if (error instanceof Error && error.name === "GraphqlResponseError") return new GitHubError("GitHub refused the query", "rejected", null);
   // Octokit reports a dropped connection or an abort as status 500.
   const outcome = status !== null && status >= 400 && status < 500 ? "rejected" : "ambiguous";
   return new GitHubError(`GitHub request failed${status ? ` (${status})` : ""}`, outcome, status);

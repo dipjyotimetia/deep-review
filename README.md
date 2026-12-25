@@ -1,10 +1,10 @@
 # Deep Review
 
-AI code review for GitHub pull requests that only comments when it can show evidence. It runs entirely inside GitHub Actions with your own Anthropic API key. There is no backend and no database.
+AI code review for GitHub pull requests that only comments when it can show evidence. It runs entirely inside GitHub Actions, with your own API key or AI subscription. There is no backend and no database.
 
 A cheap model proposes findings. Code checks that every reference is real. A stronger model tries to disprove what is left. Fixed rules decide what gets posted. When the evidence is not enough, it says nothing.
 
-> **Status: early.** The pipeline is tested with scripted model replies. Precision, recall, cost and latency have not been measured with real models on real pull requests yet. See [Evaluation](#evaluation).
+> **Status: early.** The pipeline is tested with scripted model replies and local stand-ins for each provider's API. Precision, recall, cost and latency have not been measured with real models on real pull requests yet. See [Evaluation](#evaluation).
 
 ## Set it up
 
@@ -57,7 +57,53 @@ paths:
 
 [`schemas/config.schema.json`](schemas/config.schema.json) lists everything. `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and `.github/review-rules.md` are used as project conventions when they exist.
 
-Outputs: `status` (`complete`, `partial`, `skipped`, `failed` or `stale`), `findings`, `cost-usd` and `report-path`. The JSON report has every decision and no source code.
+Outputs: `status` (`complete`, `partial`, `skipped`, `failed` or `stale`), `findings`, `cost-usd`, `report-path`, `sarif-path` and `reproduction-plan-path`. The JSON report has every decision and no source code.
+
+## Choose a provider
+
+Set `models.provider` in the configuration, or the action's `provider` input.
+
+| Provider | Credentials | Default models (small, strong) |
+|---|---|---|
+| `anthropic` (default) | `anthropic-api-key` | `claude-haiku-5-5`, `claude-sonnet-5-6` |
+| `openai` | `openai-api-key` | `gpt-6-luna`, `gpt-6.2-sol` |
+| `gemini` | `gemini-api-key` | `gemini-3.5-flash-lite`, `gemini-3.8-flash` |
+| `openai-compatible` | `openai-compatible-api-key`, if the server wants one | none, set `base-url` and every `model` |
+| `claude-code`, `codex`, `copilot` | a subscription, see [docs/subscriptions.md](docs/subscriptions.md) | see there |
+
+Each role can have its own provider. A judge from another vendor does not share the blind spots of the model that proposed the finding:
+
+```yaml
+models:
+  provider: anthropic
+  judge: { provider: openai }
+  escalation: { provider: gemini }
+```
+
+Code goes to every provider you name and to no other. If one of them fails, there is no silent switch. When none of the credentials are there the review is skipped, and when only some are missing it fails.
+
+Models that are not in the built-in price table need a price under `models.pricing`, because the budget cannot be enforced without one.
+
+## More it can do
+
+**Close what was fixed.** After a push, open findings whose code changed are checked again. Fixed ones get a note in the comment. GitHub only lets the workflow token resolve the thread as well if the job has `contents: write`. That is a lot of permission for a small convenience, so the example above leaves it out.
+
+**Code scanning.** The `sarif-path` output holds the verified findings. Give the step `id: review` and the job `security-events: write`:
+
+```yaml
+      - if: steps.review.outputs.sarif-path != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.review.outputs.sarif-path }}
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          sha: ${{ github.event.pull_request.head.sha }}
+```
+
+**Results of other linters.** Tools that need a build, such as CodeQL, clippy or golangci-lint, can run in a job of their own without secrets. Pass their SARIF files in `sarif-files`. Results on changed lines are judged like any other finding.
+
+**Traces and metrics.** Set the standard `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` as `env` on the step. Timings, counters, cost and status are sent, with the repository name and pull request number. Code and findings are not.
+
+**Reproduce defects.** Serious findings can be tested in a sandbox. This is off by default: see [docs/reproduction.md](docs/reproduction.md).
 
 ## Use it locally
 
@@ -80,9 +126,9 @@ bun src/cli.ts config validate
 | Snapshot | Base, head and merge base commits are fixed. If the pull request changes during the review, the result is discarded. |
 | Change units | Tree-sitter maps changed lines to functions and types, and rules score their risk. |
 | Evidence | Definitions, callers, tests and the previous version are collected. Each item gets an ID and a hash. |
-| Hypotheses | Haiku reviews everything. Sonnet reviews high-risk code directly as well. Static rules add their own. |
+| Hypotheses | The small model reviews everything. The strong one reviews high-risk code directly as well. Static rules add their own, some of them with type information for TypeScript. |
 | Verification | Made-up IDs, quotes, symbols and positions are rejected without a model call. |
-| Judgement | Sonnet tries to disprove each finding. Critical ones need a second acceptance. Missing context is looked up once. |
+| Judgement | The strong model tries to disprove each finding. Critical ones need a second acceptance. Missing context is looked up once. |
 | Policy | Mandatory gates, then a weighted score, then limits per file and per review. |
 | Publication | Existing comments are read before anything is posted, also after a timeout. |
 
@@ -96,10 +142,11 @@ Go, TypeScript, JavaScript, Python, Rust and Java are parsed with bundled gramma
 bun run eval --provider scripted                      # free: checks the pipeline's decisions
 bun run eval --provider anthropic                     # real models, costs money
 bun run eval --provider anthropic --experiment all    # what is each stage worth?
+bun src/cli.ts import --format reviewbench --input ReviewBench --output evals/reviewbench --limit 20
 ```
 
-Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 12 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
+Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 13 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
 
 ## Cost
 
-The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in the Anthropic Console as well, because only the provider knows the final bill.
+The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.

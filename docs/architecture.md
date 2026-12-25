@@ -9,23 +9,25 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 | Directory | Responsibility |
 |---|---|
 | `orchestrator` | The order of stages, review status, incremental reviews |
-| `git` | Reads commits as objects. Nothing is checked out |
+| `git` | Reads commits as objects. Nothing is checked out, except in the sandbox job |
 | `diff` | Parses the diff, turns quoted lines into comment positions |
-| `analysis` | Languages, symbols, change units, risk, static rules |
+| `analysis` | Languages, symbols, change units, risk, static rules, type checking |
 | `retrieval` | Finds and ranks context |
 | `evidence` | Issues evidence IDs, verifies findings structurally |
 | `reviewers` | Packages, passes, prompts, domain rule packs |
 | `judge` | Challenges, judgement, second opinion |
 | `ranking`, `policy` | Duplicates, score, gates, limits |
-| `budget`, `models` | Reservations, prices, provider adapter |
+| `budget`, `models` | Reservations, prices, provider adapters |
 | `github` | API client, comments, hidden state, reconciliation |
 | `security` | Redaction, sanitising of untrusted text |
-| `evals` | Datasets, experiments, scripted provider |
+| `report`, `telemetry` | JSON report, SARIF in and out, OTLP export |
+| `reproduce` | Writes tests, runs them in a sandbox, confirms the result |
+| `evals` | Datasets, importers, experiments, scripted provider |
 
 ## Invariants
 
 1. `spent + reserved <= limit` whenever a request is granted. No reservation, no request.
-2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect.
+2. A finding without a judgement is never published. The exception is a static rule marked `proof`, where the match itself is the defect. Rules that use types and results of other linters are never proof.
 3. Models name evidence by ID and quote source lines. Paths, line numbers and commits come from our own data.
 4. Configuration and conventions come from the target branch.
 5. A review that did not cover everything says so. `complete` is the only status that lets the next run build on it.
@@ -51,9 +53,12 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Fingerprints use the source line.** Models word the same problem differently every time. The fingerprint covers category, file, symbol and anchored line, and a similarity check covers the rest.
 
-## Not built yet
+**One provider per role, chosen in advance.** The router sends a request to the provider that the configuration names for that role, or fails. Cross-vendor judging is a configuration choice and not a fallback.
 
-- Revalidating earlier findings and resolving their threads. They are only kept from being posted twice.
-- Isolated reproduction of defects, and judges from other providers. `ModelProvider` is the extension point.
-- Importers for public benchmarks, SARIF output, OpenTelemetry export. Stage timings and counters are in the report.
-- Static rules that need a build or type information.
+**Subscriptions run the vendor's own command.** `claude`, `codex` and `copilot` sign in by themselves. We never read, store or forward their credentials and never call an API with them. These commands are agents, so every tool they have is turned off, they start in an empty directory with a minimal environment, and a reply that used a tool anyway is thrown away. They are slower and add their own instructions to each prompt.
+
+**A fix needs evidence too.** An earlier finding is only checked again if the code it depends on changed, and it only counts as fixed when the judge cites the code that shows it. Any doubt leaves the comment open. A thread that a person resolved is never touched. A fixed finding that comes back is reported again.
+
+**Type checking without a build.** TypeScript is checked by the compiler's own API in a separate process, with files from git objects and a time limit. Nothing is installed, so types from packages are unknown and the rules stay silent about them. Other languages would need their build, which must not run in this job. Their linters can run elsewhere and hand over SARIF.
+
+**Reproduction only confirms.** The sandbox runs code from the pull request, so its results are untrusted. They can add a note to a finding that already passed every gate, and nothing else.

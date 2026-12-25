@@ -1,19 +1,30 @@
 import * as z from "zod/v4";
+import { IMAGE, isRepositoryPath } from "../reproduce/contracts.ts";
+import { DEFAULT_MODELS, PROVIDERS, type ProviderId } from "../models/catalog.ts";
 
 const effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
-const role = (model: string, defaultEffort: z.infer<typeof effort>, maxOutput: number) =>
+const role = (tier: Tier, defaultEffort: z.infer<typeof effort>, maxOutput: number) =>
   z
     .strictObject({
-      model: z.string().default(model),
+      /** The default is models.provider. */
+      provider: z.enum(PROVIDERS).optional(),
+      /** The default depends on the provider. */
+      model: z.string().min(1).optional(),
       effort: effort.default(defaultEffort),
       // Thinking tokens count towards this limit, so it is larger than the JSON alone needs.
       "max-output-tokens": z.int().min(512).max(32_000).default(maxOutput),
     })
-    .prefault({});
+    .prefault({})
+    .transform((r) => ({ ...r, tier }));
 
-const HAIKU = "claude-haiku-5-5";
-const SONNET = "claude-sonnet-5-6";
+type Tier = "small" | "strong";
+
+/** Only encrypted, or on this machine. Source code is sent to this address. */
+const isSafeUrl = (value: string): boolean => {
+  const url = URL.parse(value);
+  return url !== null && !url.username && (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+};
 
 export const PROFILES = ["economy", "balanced", "deep"] as const;
 export type Profile = (typeof PROFILES)[number];
@@ -29,31 +40,53 @@ export const ConfigSchema = z.strictObject({
       "max-inline-comments": z.int().min(0).max(50).default(10),
       "max-comments-per-file": z.int().min(1).max(50).default(3),
       "critical-ignores-limits": z.boolean().default(true),
+      /** Check earlier findings again after a push, and close the ones that were fixed. */
+      "resolve-fixed": z.boolean().default(true),
     })
     .prefault({}),
   models: z
     .strictObject({
-      provider: z.literal("anthropic").default("anthropic"),
-      generator: role(HAIKU, "low", 6000),
-      "direct-reviewer": role(SONNET, "medium", 4000),
-      adversary: role(HAIKU, "low", 3000),
-      judge: role(SONNET, "medium", 4000),
-      escalation: role(SONNET, "high", 6000),
-      reranker: role(HAIKU, "low", 2000),
+      provider: z.enum(PROVIDERS).default("anthropic"),
+      /** Address of the openai-compatible provider. */
+      "base-url": z.string().refine(isSafeUrl, "must be an https URL without credentials, or http on localhost").optional(),
+      generator: role("small", "low", 6000),
+      "direct-reviewer": role("strong", "medium", 4000),
+      adversary: role("small", "low", 3000),
+      judge: role("strong", "medium", 4000),
+      escalation: role("strong", "high", 6000),
+      reranker: role("small", "low", 2000),
       /** USD per million tokens, for models that are not in the built-in price table. */
       pricing: z
         .record(
           z.string(),
           z.strictObject({
-            input: z.number().positive(),
-            output: z.number().positive(),
-            "cache-write": z.number().positive().optional(),
-            "cache-read": z.number().positive().optional(),
+            input: z.number().nonnegative(),
+            output: z.number().nonnegative(),
+            "cache-write": z.number().nonnegative().optional(),
+            "cache-read": z.number().nonnegative().optional(),
           }),
         )
         .default({}),
     })
-    .prefault({}),
+    .prefault({})
+    .transform((models, ctx) => {
+      const settle = (name: string, { tier, ...r }: { tier: Tier; provider?: ProviderId | undefined; model?: string | undefined; effort: z.infer<typeof effort>; "max-output-tokens": number }) => {
+        const provider = r.provider ?? models.provider;
+        const model = r.model ?? DEFAULT_MODELS[provider]?.[tier];
+        if (!model) ctx.addIssue({ code: "custom", path: [name, "model"], message: `the provider "${provider}" has no default model, so name one` });
+        if (provider === "openai-compatible" && !models["base-url"]) ctx.addIssue({ code: "custom", path: ["base-url"], message: 'the provider "openai-compatible" needs a base-url' });
+        return { ...r, provider, model: model ?? "" };
+      };
+      return {
+        ...models,
+        generator: settle("generator", models.generator),
+        "direct-reviewer": settle("direct-reviewer", models["direct-reviewer"]),
+        adversary: settle("adversary", models.adversary),
+        judge: settle("judge", models.judge),
+        escalation: settle("escalation", models.escalation),
+        reranker: settle("reranker", models.reranker),
+      };
+    }),
   budget: z
     .strictObject({
       "max-cost-usd": z.number().positive().max(25).default(0.15),
@@ -83,6 +116,8 @@ export const ConfigSchema = z.strictObject({
       counterexamples: z.enum(["off", "high-severity", "all"]).default("high-severity"),
       "second-judge": z.enum(["off", "critical", "high-and-critical"]).default("critical"),
       "semantic-rerank": z.boolean().default(false),
+      /** Rules that type check changed TypeScript. Nothing is installed or executed. */
+      "type-analysis": z.boolean().default(true),
     })
     .prefault({}),
   ranking: z
@@ -141,6 +176,27 @@ export const ConfigSchema = z.strictObject({
       "update-summary": z.boolean().default(true),
     })
     .prefault({}),
+  /** Tests for serious findings. They run in a separate job, see docs/reproduction.md. */
+  reproduction: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      /** Holds everything the tests need, because nothing can be downloaded. Pinned by digest. */
+      image: z.string().regex(IMAGE, "must be pinned, as in name@sha256:...").optional(),
+      /** One list item per argument. {test} is the path of the test file. */
+      command: z.array(z.string().min(1)).default([]),
+      /** Where the test file goes. {id} is different for every finding. */
+      "test-path": z.string().refine(isRepositoryPath, "must be a relative path inside the repository").default("deep-review-{id}.test"),
+      "timeout-seconds": z.int().min(1).max(900).default(120),
+      "memory-mb": z.int().min(64).max(16_384).default(2048),
+      "max-findings": z.int().min(1).max(5).default(2),
+    })
+    .prefault({})
+    .superRefine((r, ctx) => {
+      if (!r.enabled) return;
+      if (!r.image) ctx.addIssue({ code: "custom", path: ["image"], message: "is needed to run tests" });
+      if (!r.command.some((c) => c.includes("{test}"))) ctx.addIssue({ code: "custom", path: ["command"], message: "must contain {test}" });
+      if (!r["test-path"].includes("{id}")) ctx.addIssue({ code: "custom", path: ["test-path"], message: "must contain {id}" });
+    }),
   observability: z
     .strictObject({
       "log-level": z.enum(["debug", "info", "warn", "error"]).default("info"),

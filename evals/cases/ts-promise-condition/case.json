@@ -1,0 +1,16 @@
+{
+  "description": "An await is lost, so the permission check never refuses. Only the type of a function in another file shows it.",
+  "tags": ["typescript", "security", "types"],
+  "pullRequest": { "title": "Simplify document removal" },
+  "defects": [{ "path": "documents.ts", "lines": [6, 6], "severity": "high", "note": "The promise is always truthy, so everyone may delete" }],
+  "scripted": [
+    {
+      "by": "direct-review",
+      "title": "Promise used as a condition",
+      "claim": "The condition tests a promise object.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": { "path": "documents.ts", "quote": "  if (!mayDelete(userId)) return false;" }
+    }
+  ]
+}

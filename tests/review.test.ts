@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { ScriptedProvider, type ScriptedFinding } from "../src/evals/scripted.ts";
+import { parseConfig } from "../src/config/load.ts";
 import { loadCases, runCase } from "../src/evals/harness.ts";
 import { ProviderError, type ModelProvider } from "../src/models/provider.ts";
 import { reviewPullRequest, type ReviewOptions } from "../src/orchestrator/review.ts";
@@ -39,7 +40,7 @@ async function setup(head: Files = { "src/total.ts": HEAD }, base: Files = {}, f
   await repo.git("checkout", "-q", "-b", "feature");
   const headSha = await repo.commit(head);
   const github = new FakeGitHub(
-    { number: 7, title: "Change total", body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [] },
+    { number: 7, title: "Change total", body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [], isPublic: false },
     (a, b) => repo.git("merge-base", a, b),
   );
   const provider = new ScriptedProvider(findings);
@@ -125,6 +126,49 @@ describe("reviewing a pull request", () => {
   });
 });
 
+describe("earlier findings", () => {
+  const push = async (s: Awaited<ReturnType<typeof setup>>, files: Files) => {
+    s.github.pr.headSha = await s.repo.commit(files);
+    return s.run();
+  };
+  test("a fix is noted in the comment, resolves the thread, and frees the finding to be reported again", async () => {
+    const s = await setup();
+    await s.run();
+    const { report } = await push(s, { "src/total.ts": BASE });
+    expect(report.findings).toMatchObject({ fixed: 1, published: 0 });
+    expect(s.github.inline[0]!.body).toMatch(/^\*\*Fixed in [0-9a-f]{7}\.\*\* The line was corrected\./);
+    expect(s.github.inline[0]!.body).toContain("Total ignores the discount");
+    expect(s.github.resolved).toEqual(["T1"]);
+    expect(s.github.comments[0]!.body).toContain("1 earlier finding(s) fixed");
+    await push(s, { "src/total.ts": HEAD });
+    expect(s.github.inline).toHaveLength(2);
+  });
+  test("without permission to resolve, the note still stands", async () => {
+    const s = await setup();
+    s.github.mayResolve = false;
+    await s.run();
+    expect((await push(s, { "src/total.ts": BASE })).report.status).toBe("complete");
+    expect(s.github.inline[0]!.body).toContain("Fixed in");
+  });
+  test("unrelated changes ask nothing, and a change that keeps the defect keeps the comment", async () => {
+    const s = await setup();
+    await s.run();
+    await push(s, { "src/other.ts": "export const other = 1;\n" });
+    expect(s.provider.requests.filter((r) => r.task === "revalidate")).toHaveLength(0);
+    await push(s, { "src/total.ts": HEAD.replace("  return price;", "  console.log(discount);\n  return price;") });
+    expect(s.provider.requests.filter((r) => r.task === "revalidate").length).toBeGreaterThan(0);
+    expect(s.github.inline).toHaveLength(1);
+    expect(s.github.inline[0]!.body).not.toContain("Fixed in");
+  });
+  test("a thread that a person resolved is left alone", async () => {
+    const s = await setup();
+    await s.run();
+    s.github.resolved.push("T1");
+    await push(s, { "src/total.ts": BASE });
+    expect(s.github.inline[0]!.body).not.toContain("Fixed in");
+  });
+});
+
 describe("publication failures", () => {
   test("a review that was stored before the timeout is not sent again", async () => {
     const { github, run } = await setup();
@@ -161,6 +205,11 @@ describe("trust boundaries", () => {
     expect(generate.system).not.toContain("PLANTED RULE");
   });
 
+  test("a ChatGPT plan is not used on a public repository", async () => {
+    const { github, run } = await setup();
+    github.pr.isPublic = true;
+    expect((await run({ overrides: { provider: "codex" } })).report).toMatchObject({ status: "skipped", statusReasons: [expect.stringContaining("public")] });
+  });
   test("a fork needs the label, and is not even downloaded without it", async () => {
     const { github, run } = await setup();
     github.pr.headRepoId = 2;
@@ -261,7 +310,7 @@ describe("judges", () => {
 describe("evaluation cases", async () => {
   const cases = await loadCases(join(import.meta.dir, "../evals/cases"));
   test.concurrent.each(cases.map((c) => [c.id, c] as const))("%s", async (_, c) => {
-    const r = await runCase(c, "full", new ScriptedProvider(c.scripted), null, new AbortController().signal);
+    const r = await runCase(c, "full", new ScriptedProvider(c.scripted), parseConfig(null), new AbortController().signal);
     expect(r).toMatchObject({ falsePositives: 0, missed: [], invalidReferences: 0, overruns: 0, status: "complete" });
     expect(r.published).toHaveLength(c.defects.length);
   });

@@ -8,7 +8,7 @@ const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const usd = (micros: number): string => `$${(micros / 1_000_000).toFixed(4)}`;
 
 /** Fixed template. The model fills in prose fields, and each one is sanitised. */
-export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView): string {
+export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView, head: string): string {
   const cited = f.verdict.supporting_evidence_ids
     .map((id) => evidence(id))
     .filter((e) => e !== null)
@@ -23,7 +23,7 @@ export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView): 
     `**Suggested fix:** ${safeMarkdown(f.remediation, 800)}`,
     `<details><summary>Evidence</summary>\n\n${cited.join("\n")}\n\n</details>`,
     `<sub>${sentence(f.category.replace("-", " "))} · ${how}</sub>`,
-    findingMark(f),
+    findingMark(f, head),
   ].join("\n\n");
 }
 
@@ -48,6 +48,7 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
       lines.push(`| ${SEVERITIES.map((s) => LABEL[s]).join(" | ")} |`, "|---|---|---|---|", `| ${SEVERITIES.map((s) => findings.bySeverity[s]).join(" | ")} |`, "");
     }
     if (findings.alreadyReported > 0) lines.push(`${findings.alreadyReported} finding(s) already have a comment from an earlier review.`, "");
+    if (findings.fixed > 0) lines.push(`${findings.fixed} earlier finding(s) fixed since they were reported.`, "");
     if (findings.overflow > 0) lines.push(`${findings.overflow} more verified finding(s) went over the comment limit.`, "");
   }
   if (unattached.length > 0) {
@@ -60,7 +61,8 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
       `${c.filesReviewed} of ${c.filesEligible} files reviewed`,
       c.unitsUnchangedSinceLastReview > 0 ? `${c.unitsUnchangedSinceLastReview} unchanged section(s) not repeated` : "",
       `${findings.discovered} candidate(s), ${findings.rejected} rejected, ${findings.abstained} undecided, ${findings.duplicates} duplicate`,
-      `model cost ${usd(report.costMicros)}`,
+      report.costMicros > 0 || report.subscriptionMicros === 0 ? `model cost ${usd(report.costMicros)}` : "",
+      report.subscriptionMicros > 0 ? `plan usage worth ${usd(report.subscriptionMicros)} at API prices` : "",
       `${Math.round(report.durationMs / 1000)}s`,
     ];
     lines.push(`<sub>${facts.filter(Boolean).join(" · ")}. A clean result does not guarantee that there are no defects.</sub>`);

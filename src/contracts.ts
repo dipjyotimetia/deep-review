@@ -148,6 +148,17 @@ export const VerdictSchema = z.object({
 });
 export type Verdict = z.infer<typeof VerdictSchema>;
 
+export const RevalidationSchema = z.object({
+  status: z.enum(["fixed", "present", "unclear"]),
+  supporting_evidence_ids: z.array(z.string()),
+  reason: z.string().describe("One sentence that says what changed"),
+});
+
+export const ReproductionSchema = z.object({
+  possible: z.boolean(),
+  test_code: z.string().describe("Complete contents of the test file, or empty"),
+});
+
 export const RerankSchema = z.object({
   ordered_ids: z.array(z.string()),
   duplicates: z.array(z.object({ id: z.string(), duplicate_of: z.string() })),

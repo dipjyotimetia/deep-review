@@ -15,6 +15,7 @@ import {
 } from "../contracts.ts";
 import { estimateTokens, type EvidenceStore } from "../evidence/store.ts";
 import type { ModelGateway } from "../models/gateway.ts";
+import { roleSettings } from "../models/provider.ts";
 import type { EvidenceBundle, Retriever } from "../retrieval/retriever.ts";
 import { untrusted, type EvidenceRenderer } from "../reviewers/prompt.ts";
 
@@ -134,13 +135,10 @@ const describe = (c: VerifiedCandidate): string =>
   ].join("\n");
 
 async function challenge(c: VerifiedCandidate, evidence: Evidence[], ctx: JudgeContext): Promise<Counterexamples> {
-  const role = ctx.config.models.adversary;
   return ctx.gateway.call(
     {
       task: "counterexample",
-      model: role.model,
-      effort: role.effort,
-      maxOutputTokens: role["max-output-tokens"],
+      ...roleSettings(ctx.config.models.adversary),
       system: adversaryPrompt,
       cacheSystem: false,
       user: untrusted(`Finding:\n${ctx.store.display(describe(c))}\n\n${ctx.renderer.render(evidence)}`),
@@ -162,9 +160,7 @@ async function judge(
   const verdict = await ctx.gateway.call(
     {
       task,
-      model: role.model,
-      effort: role.effort,
-      maxOutputTokens: role["max-output-tokens"],
+      ...roleSettings(role),
       system: judgePrompt,
       cacheSystem: ctx.cacheSystem,
       user: untrusted(

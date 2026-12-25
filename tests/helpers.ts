@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../src/evals/harness.ts";
 import type { ApprovedFinding, ChangeUnit, Verdict } from "../src/contracts.ts";
-import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest } from "../src/github/port.ts";
+import { GitHubError, type Comment, type GitHubPort, type InlineComment, type PullRequest, type ReviewThread } from "../src/github/port.ts";
 
 export type Files = Record<string, string | null>;
 
@@ -70,6 +70,18 @@ export class FakeGitHub implements GitHubPort {
   }
   async createIssueComment(body: string) {
     this.comments.push({ id: this.nextId++, author: BOT, body });
+  }
+  resolved: string[] = [];
+  mayResolve = true;
+  async updateReviewComment(id: number, body: string) {
+    this.inline.find((c) => c.id === id)!.body = body;
+  }
+  async reviewThreads(): Promise<ReviewThread[]> {
+    return this.inline.map((c) => ({ id: `T${c.id}`, commentId: c.id, resolved: this.resolved.includes(`T${c.id}`) }));
+  }
+  async resolveThread(id: string) {
+    if (!this.mayResolve) throw new GitHubError("forbidden", "rejected", null);
+    this.resolved.push(id);
   }
   async updateIssueComment(id: number, body: string) {
     this.comments.find((c) => c.id === id)!.body = body;

@@ -2,6 +2,7 @@ import type { BudgetController, Phase } from "../budget/controller.ts";
 import type { PriceTable } from "../budget/pricing.ts";
 import { estimateTokens } from "../evidence/store.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
+import { isSubscription } from "./catalog.ts";
 import { ProviderError, type ModelProvider, type ModelRequest } from "./provider.ts";
 
 const MAX_ATTEMPTS = 3;
@@ -40,7 +41,11 @@ export class ModelGateway {
   /** Throws BudgetExhausted or ModelUnavailable. Never returns output that failed the schema. */
   async call<T>(request: ModelRequest<T>, phase: Phase): Promise<T> {
     const promptTokens = await this.promptTokens(request);
-    const worstCase = this.prices.worstCaseMicros(request.model, promptTokens, request.maxOutputTokens, request.cacheSystem);
+    const prices = this.prices.forProvider(request.provider);
+    const subscription = isSubscription(request.provider);
+    // Only Anthropic lets us decide what is cached. Elsewhere, any prompt may be written to a cache.
+    const caching = request.cacheSystem || request.provider !== "anthropic";
+    const worstCase = prices.worstCaseMicros(request.model, promptTokens, request.maxOutputTokens, caching);
     let schemaRecoveries = 0;
 
     for (let attempt = 1; ; attempt++) {
@@ -51,7 +56,10 @@ export class ModelGateway {
       } catch (error) {
         const failure = error instanceof ProviderError ? error : new ProviderError("Provider crashed", "ambiguous", false);
         if (failure.billing === "unbilled") this.budget.cancel(reservation);
-        else this.budget.retain(reservation);
+        else {
+          this.budget.retain(reservation);
+          if (subscription) this.telemetry.subscriptionMicros += worstCase;
+        }
         this.telemetry.count("review_llm_errors_total");
         if (!failure.retryable || attempt >= MAX_ATTEMPTS || this.signal.aborted) throw new ModelUnavailable(failure.message);
         const backoff = failure.retryAfterMs ?? this.backoffMs * 2 ** (attempt - 1) * (0.5 + Math.random());
@@ -60,9 +68,10 @@ export class ModelGateway {
         continue;
       }
 
-      const cost = this.prices.costMicros(request.model, reply.usage);
+      const cost = prices.costMicros(request.model, reply.usage);
       this.budget.settle(reservation, cost);
-      this.telemetry.modelCall(request.task, request.model, reply.usage, cost);
+      if (subscription) this.telemetry.subscriptionMicros += cost;
+      this.telemetry.modelCall(request.task, `${request.provider}/${request.model}`, reply.usage, cost);
 
       if (reply.stop === "refused") throw new ModelUnavailable("The model declined the request");
       if (reply.stop === "complete") {

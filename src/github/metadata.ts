@@ -15,6 +15,12 @@ const FindingMark = z.object({
   symbol: z.string(),
   category: z.enum(CATEGORIES),
   text: z.string(),
+  /** Commit that the finding was verified against. */
+  head: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
+  /** Commit in which a later review found it fixed. */
+  fixed: z.string().optional(),
+  /** A generated test passes on the base commit and fails on `head`. */
+  reproduced: z.boolean().optional(),
 });
 
 const SummaryMark = z.object({
@@ -41,9 +47,13 @@ function decode<T>(kind: string, schema: z.ZodType<T>, body: string): T | null {
   }
 }
 
-export type KnownFinding = Issue & { fingerprint: string };
+export interface KnownFinding extends Issue {
+  fingerprint: string;
+  commentId: number;
+  head?: string | undefined;
+}
 
-export const findingMark = (f: ApprovedFinding): string =>
+export const findingMark = (f: ApprovedFinding, head: string): string =>
   encode("finding", {
     fp: f.fingerprint,
     path: f.anchor.path,
@@ -52,15 +62,33 @@ export const findingMark = (f: ApprovedFinding): string =>
     symbol: f.symbol,
     category: f.category,
     text: `${f.title} ${f.claim} ${f.rootCause}`.slice(0, 1500),
+    head,
   });
 
+const FINDING_MARK = /<!-- deep-review:finding:v1 [A-Za-z0-9_-]+ -->\s*$/;
+
+/** Keeps the original comment readable below the note. Null when the comment is not one of ours. */
+export function markFixed(body: string, note: string, commit: string): string | null {
+  const mark = decode("finding", FindingMark, body);
+  if (!mark) return null;
+  return `${note}\n\n<details><summary>Original finding</summary>\n\n${body.replace(FINDING_MARK, "").trim()}\n\n</details>\n\n${encode("finding", { ...mark, fixed: commit })}`;
+}
+
+/** Null when the comment is not one of ours, or already says so. */
+export function markReproduced(body: string, note: string): string | null {
+  const mark = decode("finding", FindingMark, body);
+  if (!mark || mark.reproduced) return null;
+  return `${body.replace(FINDING_MARK, "").trim()}\n\n${note}\n\n${encode("finding", { ...mark, reproduced: true })}`;
+}
+
+/** Findings that still stand. A fixed one may be reported again if it comes back. */
 export function knownFindings(comments: Comment[], bot: string): KnownFinding[] {
   const out: KnownFinding[] = [];
   for (const c of comments) {
     const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;
-    if (mark) {
-      const { fp, ...issue } = mark;
-      out.push({ ...issue, fingerprint: fp });
+    if (mark && !mark.fixed) {
+      const { fp, fixed: _, reproduced: __, ...issue } = mark;
+      out.push({ ...issue, fingerprint: fp, commentId: c.id });
     }
   }
   return out;

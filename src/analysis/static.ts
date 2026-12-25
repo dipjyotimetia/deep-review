@@ -1,13 +1,8 @@
-import type { Candidate, Category, ChangeUnit, Severity } from "../contracts.ts";
+import type { Candidate, Category, ChangeUnit, Evidence, Severity } from "../contracts.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
 
-interface LineRule {
-  id: string;
-  languages: string[] | "any";
-  path?: RegExp;
-  pattern: RegExp;
-  /** The rule does not fire when this matches the unit's added lines. */
-  unless?: RegExp;
+/** What a rule says about every match. */
+export interface RuleText {
   category: Category;
   severity: Severity;
   proof?: boolean;
@@ -16,6 +11,15 @@ interface LineRule {
   trigger: string;
   impact: string;
   fix: string;
+}
+
+interface LineRule extends RuleText {
+  id: string;
+  languages: string[] | "any";
+  path?: RegExp;
+  pattern: RegExp;
+  /** The rule does not fire when this matches the unit's added lines. */
+  unless?: RegExp;
 }
 
 const JS = ["typescript", "tsx", "javascript"];
@@ -49,6 +53,25 @@ const LINE_RULES: LineRule[] = [
 
 type StaticFinding = Omit<Candidate, "id">;
 
+export const hypothesis = (origin: string, rule: RuleText, unit: ChangeUnit, evidence: Evidence, line: string): StaticFinding => ({
+  origin,
+  deterministicProof: rule.proof ?? false,
+  unitId: unit.id,
+  category: rule.category,
+  severity: rule.severity,
+  title: rule.title,
+  claim: rule.claim,
+  triggerCondition: rule.trigger,
+  impact: rule.impact,
+  rootCause: rule.claim,
+  remediation: rule.fix,
+  anchorEvidenceId: evidence.id,
+  anchorQuote: line,
+  evidenceIds: [evidence.id],
+  symbols: [],
+  assumptions: [],
+});
+
 export function analyseUnit(unit: ChangeUnit, bundle: EvidenceBundle): StaticFinding[] {
   const out: StaticFinding[] = [];
   const added = unit.addedLines.join("\n");
@@ -62,24 +85,7 @@ export function analyseUnit(unit: ChangeUnit, bundle: EvidenceBundle): StaticFin
     if (line === undefined) continue;
     const evidence = bundle.change.find((e) => e.revision === "head" && e.content.split("\n").includes(line));
     if (!evidence) continue;
-    out.push({
-      origin: rule.id,
-      deterministicProof: rule.proof ?? false,
-      unitId: unit.id,
-      category: rule.category,
-      severity: rule.severity,
-      title: rule.title,
-      claim: rule.claim,
-      triggerCondition: rule.trigger,
-      impact: rule.impact,
-      rootCause: rule.claim,
-      remediation: rule.fix,
-      anchorEvidenceId: evidence.id,
-      anchorQuote: line,
-      evidenceIds: [evidence.id],
-      symbols: [],
-      assumptions: [],
-    });
+    out.push(hypothesis(rule.id, rule, unit, evidence, line));
   }
   if (unit.language === "protobuf") out.push(...protobufBreaks(unit, bundle));
   return out;

@@ -44,7 +44,10 @@ export class ScriptedProvider implements ModelProvider {
   readonly name = "scripted";
   readonly requests: { task: string; model: string; user: string; system: string }[] = [];
 
-  constructor(private readonly findings: ScriptedFinding[]) {}
+  constructor(
+    private readonly findings: ScriptedFinding[],
+    private readonly test = "",
+  ) {}
 
   async countTokens<T>(request: ModelRequest<T>): Promise<number> {
     return estimateTokens(request.system + request.user);
@@ -69,6 +72,17 @@ export class ScriptedProvider implements ModelProvider {
         return { findings: this.findings.flatMap((f) => this.propose(f, request.task, evidence)) };
       case "counterexample":
         return { challenges: [], lookup_identifiers: [] };
+      case "revalidate": {
+        // Fixed when the line that a scripted finding points at is gone from the current code.
+        const f = this.findings.find((x) => request.user.includes(x.title));
+        const now = evidence.filter((e) => e.revision === "head");
+        const gone = f !== undefined && now.length > 0 && !now.some((e) => e.text.includes(f.anchor.quote));
+        return { status: gone ? "fixed" : "present", supporting_evidence_ids: now.slice(0, 1).map((e) => e.id), reason: gone ? "The line was corrected." : "The line is still there." };
+      }
+      case "match":
+        return { matches: [] };
+      case "reproduce":
+        return { possible: this.test !== "", test_code: this.test };
       case "rerank":
         return { ordered_ids: [...request.user.matchAll(/^(F-\d+) \(/gm)].map((m) => m[1]), duplicates: [] };
       case "judge":

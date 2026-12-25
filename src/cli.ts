@@ -3,14 +3,20 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { configDigest, parseConfig } from "./config/load.ts";
+import type { Config } from "./config/schema.ts";
 import type { ReviewSnapshot } from "./contracts.ts";
 import { EXPERIMENTS, loadCases, runCase, summarise, type CaseResult, type Experiment } from "./evals/harness.ts";
+import { FORMATS, importBenchmark, type Format, type Lookup } from "./evals/importers.ts";
+import { modelMatcher, type Matcher } from "./evals/matcher.ts";
 import { ScriptedProvider } from "./evals/scripted.ts";
 import { GitRepo } from "./git/repo.ts";
 import { GitHubClient } from "./github/client.ts";
-import { AnthropicProvider } from "./models/anthropic.ts";
+import { PROVIDERS } from "./models/catalog.ts";
+import { KEYED, ProviderRouter, type Credentials } from "./models/router.ts";
 import { runPipeline } from "./orchestrator/pipeline.ts";
 import { loadRules, reviewPullRequest } from "./orchestrator/review.ts";
+import { toSarif } from "./report/sarif.ts";
+import { exportOtlp, otlpTarget } from "./telemetry/otlp.ts";
 import { buildReport, type ReviewReport } from "./telemetry/report.ts";
 import { Telemetry } from "./telemetry/telemetry.ts";
 import { ENGINE_VERSION, POLICY_VERSION } from "./version.ts";
@@ -20,11 +26,15 @@ const USAGE = `deep-review ${ENGINE_VERSION}
   reviewer review --local [--base main] [--head HEAD]      review local commits and print the result
   reviewer review --repo owner/repo --pr 142 [--dry-run]   review a pull request
   reviewer explain --finding F-001 [--report FILE]         show why a finding was published or dropped
-  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider scripted|anthropic]
+  reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME]
+  reviewer import --format reviewbench|martian|swe-prbench --input DIR --output DIR [--limit N]
   reviewer config validate [FILE]
 
-Options for review: --profile economy|balanced|deep, --max-cost-usd N, --config FILE, --report FILE, --force, --verbose
-Environment: ANTHROPIC_API_KEY, GITHUB_TOKEN (for --pr)
+Options for review: --profile economy|balanced|deep, --max-cost-usd N, --config FILE, --report FILE, --sarif FILE, --force, --verbose
+Providers: ${PROVIDERS.join(", ")}. "scripted" replays prepared replies (evaluate only)
+Environment: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENAI_COMPATIBLE_API_KEY, GITHUB_TOKEN (for --pr),
+  OTEL_EXPORTER_OTLP_ENDPOINT. claude-code, codex and copilot use the sign-in of their own command
+  With evaluate, --match-provider NAME picks who compares comments with defects that have no line
 Experiments: ${Object.keys(EXPERIMENTS).join(", ")}
 `;
 
@@ -46,23 +56,32 @@ const { values, positionals } = parseArgs({
     finding: { type: "string" },
     dataset: { type: "string", default: "evals/cases" },
     experiment: { type: "string", default: "full" },
-    provider: { type: "string", default: "anthropic" },
+    provider: { type: "string" },
+    sarif: { type: "string" },
+    "match-provider": { type: "string" },
+    format: { type: "string" },
+    input: { type: "string" },
+    output: { type: "string" },
+    limit: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
 
 class UsageError extends Error {}
 
-function apiKey(): string {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) throw new UsageError("Set ANTHROPIC_API_KEY");
-  return key;
+function createProvider(config: Config): ProviderRouter {
+  const credentials: Credentials = { keys: {} };
+  for (const id of KEYED) {
+    const key = process.env[`${id.toUpperCase().replaceAll("-", "_")}_API_KEY`];
+    if (key) credentials.keys[id] = key;
+  }
+  return new ProviderRouter(config, credentials);
 }
 
 function overrides() {
   const cost = values["max-cost-usd"];
   if (cost !== undefined && !(Number(cost) > 0)) throw new UsageError("--max-cost-usd must be a positive number");
-  return { ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
+  return { ...(values.provider ? { provider: values.provider } : {}), ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
 }
 
 function interrupt(): AbortSignal {
@@ -71,9 +90,13 @@ function interrupt(): AbortSignal {
   return controller.signal;
 }
 
-async function saveReport(report: ReviewReport): Promise<void> {
+async function saveReport(report: ReviewReport, sarif: object | null): Promise<void> {
   await Bun.write(values.report, JSON.stringify(report, null, 2));
   console.log(`\nReport: ${values.report}`);
+  if (values.sarif && sarif) await Bun.write(values.sarif, JSON.stringify(sarif, null, 2));
+  const collector = otlpTarget(process.env);
+  const problem = collector && (await exportOtlp(report, collector));
+  if (problem) console.error(`Telemetry was not exported: ${problem}`);
 }
 
 function printFindings(report: ReviewReport): void {
@@ -85,7 +108,8 @@ function printFindings(report: ReviewReport): void {
   if (f) {
     console.log(`\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published`);
   }
-  console.log(`Cost: $${(report.costMicros / 1_000_000).toFixed(4)}, time: ${(report.durationMs / 1000).toFixed(1)}s`);
+  const plan = report.subscriptionMicros > 0 ? ` (and plan usage worth $${(report.subscriptionMicros / 1_000_000).toFixed(4)} at API prices)` : "";
+  console.log(`Cost: $${(report.costMicros / 1_000_000).toFixed(4)}${plan}, time: ${(report.durationMs / 1000).toFixed(1)}s`);
 }
 
 async function reviewLocal(): Promise<number> {
@@ -111,14 +135,14 @@ async function reviewLocal(): Promise<number> {
     repo,
     config,
     rulesText,
-    provider: new AnthropicProvider(apiKey()),
+    provider: createProvider(config),
     telemetry,
     signal: AbortSignal.any([cancelled, AbortSignal.timeout(config.budget["timeout-seconds"] * 1000)]),
     pullRequest: { title: "", body: "" },
   });
   const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result);
   printFindings(report);
-  await saveReport(report);
+  await saveReport(report, toSarif([...result.publish, ...result.overflow], headSha));
   return report.status === "failed" ? 1 : 0;
 }
 
@@ -127,8 +151,7 @@ async function reviewRemote(): Promise<number> {
   if (!values.repo || !Number.isInteger(number) || number < 1) throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new UsageError("Set GITHUB_TOKEN");
-  const key = apiKey();
-  const { report } = await reviewPullRequest({
+  const { report, sarif } = await reviewPullRequest({
     github: new GitHubClient(token, values.repo, number, process.env.GITHUB_API_URL),
     repository: values.repo,
     gitRemote: `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}.git`,
@@ -140,10 +163,10 @@ async function reviewRemote(): Promise<number> {
     force: values.force,
     telemetry: new Telemetry(values.verbose ? "debug" : "warn"),
     signal: interrupt(),
-    createProvider: () => new AnthropicProvider(key),
+    createProvider,
   });
   printFindings(report);
-  await saveReport(report);
+  await saveReport(report, sarif);
   return report.status === "failed" ? 1 : 0;
 }
 
@@ -173,18 +196,23 @@ async function explain(): Promise<number> {
 
 async function evaluate(): Promise<number> {
   const scripted = values.provider === "scripted";
-  if (!scripted && values.provider !== "anthropic") throw new UsageError("--provider is scripted or anthropic");
   const names = (values.experiment === "all" ? Object.keys(EXPERIMENTS) : [values.experiment]) as Experiment[];
   for (const n of names) if (!(n in EXPERIMENTS)) throw new UsageError(`Unknown experiment ${n}`);
   const cases = await loadCases(values.dataset);
   const yaml = values.config ? await Bun.file(values.config).text() : null;
+  const config = parseConfig(yaml, scripted ? {} : overrides());
   const signal = interrupt();
+  let matcher: Matcher | undefined;
+  if (!scripted && cases.some((c) => c.defects.some((d) => !d.lines))) {
+    const matching = values["match-provider"] ? parseConfig(null, { provider: values["match-provider"] }) : config;
+    matcher = modelMatcher(createProvider(matching), matching);
+  }
   if (!scripted) {
-    const ceiling = cases.length * names.length * parseConfig(yaml).budget["max-cost-usd"];
+    const ceiling = cases.length * names.length * config.budget["max-cost-usd"];
     console.log(`Running ${cases.length} cases, ${names.length} experiment(s), against the real API. Spending limit: $${ceiling.toFixed(2)}`);
   } else console.log("Scripted replies: this checks the pipeline's decisions. It does not measure model quality.\n");
 
-  const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider, dataset: values.dataset, at: new Date().toISOString() };
+  const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider ?? config.models.provider, dataset: values.dataset, at: new Date().toISOString() };
   let regressions = 0;
   for (const name of names) {
     const results: CaseResult[] = [];
@@ -193,8 +221,8 @@ async function evaluate(): Promise<number> {
     await Promise.all(
       Array.from({ length: 4 }, async () => {
         for (const [i, c] of queue) {
-          const provider = scripted ? new ScriptedProvider(c.scripted) : new AnthropicProvider(apiKey());
-          const { result: _, ...r } = await runCase(c, name, provider, yaml, signal);
+          const provider = scripted ? new ScriptedProvider(c.scripted) : createProvider(config);
+          const { result: _, ...r } = await runCase(c, name, provider, config, signal, matcher);
           results[i] = r;
         }
       }),
@@ -213,12 +241,35 @@ async function evaluate(): Promise<number> {
     );
     report[name] = { metrics: m, cases: results };
   }
-  const path = join("evals/reports", `${values.provider}-${Date.now()}.json`);
+  const path = join("evals/reports", `${values.provider ?? config.models.provider}-${Date.now()}.json`);
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, JSON.stringify(report, null, 2));
   console.log(`\nReport: ${path}`);
   // Scripted runs have known answers for the full pipeline, so a difference is a regression.
   return scripted && values.experiment === "full" && regressions > 0 ? 1 : 0;
+}
+
+async function importCases(): Promise<number> {
+  const { format, input, output } = values;
+  const limit = values.limit === undefined ? Infinity : Number(values.limit);
+  if (!format || !(format in FORMATS) || !input || !output || !(limit > 0)) throw new UsageError(`Give --format ${Object.keys(FORMATS).join("|")}, --input DIR and --output DIR`);
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) throw new UsageError("Set GITHUB_TOKEN. Any token that can read public repositories will do");
+  const client = (repository: string, number: number) => new GitHubClient(token, repository, number, process.env.GITHUB_API_URL);
+  const lookup: Lookup = {
+    pullRequest: async (repository, number) => {
+      const pr = await client(repository, number).pullRequest();
+      return { title: pr.title, body: pr.body, base: pr.baseSha, head: pr.headSha };
+    },
+    mergeBase: (repository, base, head) => client(repository, 0).mergeBase(base, head),
+  };
+  let skipped = 0;
+  const written = await importBenchmark(format as Format, input, output, limit, lookup, (id, reason) => {
+    skipped++;
+    console.error(`skipped ${id}: ${reason}`);
+  });
+  console.log(`Wrote ${written} case(s) to ${output}${skipped ? `, skipped ${skipped}` : ""}`);
+  return written > 0 ? 0 : 1;
 }
 
 async function validateConfig(): Promise<number> {
@@ -239,6 +290,7 @@ async function main(): Promise<number> {
   if (command === "review") return values.local ? reviewLocal() : reviewRemote();
   if (command === "explain") return explain();
   if (command === "evaluate") return evaluate();
+  if (command === "import") return importCases();
   if (command === "config" && sub === "validate") return validateConfig();
   throw new UsageError(`Unknown command: ${positionals.join(" ")}`);
 }

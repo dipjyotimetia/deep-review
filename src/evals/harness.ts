@@ -2,32 +2,37 @@ import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/v4";
-import { configDigest, parseConfig } from "../config/load.ts";
+import { configDigest } from "../config/load.ts";
 import type { Config } from "../config/schema.ts";
 import { GitRepo } from "../git/repo.ts";
 import type { ModelProvider } from "../models/provider.ts";
 import { FULL_PIPELINE, runPipeline, type Features, type PipelineResult } from "../orchestrator/pipeline.ts";
 import { Telemetry } from "../telemetry/telemetry.ts";
 import { POLICY_VERSION } from "../version.ts";
+import type { Matcher } from "./matcher.ts";
 import type { ScriptedFinding } from "./scripted.ts";
 
-const CaseSchema = z.object({
+export const CaseSchema = z.object({
   description: z.string(),
   tags: z.array(z.string()).default([]),
+  /** Where the code is, for cases without base/ and head/ directories. */
+  source: z.object({ repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), base: z.string(), head: z.string() }).optional(),
   pullRequest: z.object({ title: z.string(), body: z.string().default("") }),
   /** Reference defects. An empty list means that the change is clean. */
   defects: z.array(
     z.object({
-      path: z.string(),
+      /** Without a place, a model decides from the note whether a comment describes this defect. */
+      path: z.string().optional(),
       side: z.enum(["LEFT", "RIGHT"]).default("RIGHT"),
-      lines: z.tuple([z.int(), z.int()]),
+      lines: z.tuple([z.int(), z.int()]).optional(),
       severity: z.enum(["critical", "high", "medium", "low"]),
       note: z.string(),
     }),
   ),
   scripted: z.array(z.custom<ScriptedFinding>()).default([]),
 });
-export type EvalCase = z.infer<typeof CaseSchema> & { id: string; dir: string };
+export type CaseFile = z.infer<typeof CaseSchema>;
+export type EvalCase = CaseFile & { id: string; dir: string };
 
 export async function loadCases(dataset: string): Promise<EvalCase[]> {
   const out: EvalCase[] = [];
@@ -74,6 +79,16 @@ export async function materialise(dir: string): Promise<{ path: string; base: st
   return { path, base: await commit("base"), head: await commit("head") };
 }
 
+async function openCase(c: EvalCase, signal: AbortSignal): Promise<{ repo: GitRepo; base: string; head: string; dispose: () => Promise<void> }> {
+  if (c.source) {
+    const { repository, base, head } = c.source;
+    const repo = await GitRepo.fetchCommits(`https://github.com/${repository}.git`, [base, head], process.env.GITHUB_TOKEN ?? null, signal);
+    return { repo, base, head, dispose: () => repo.dispose() };
+  }
+  const { path, base, head } = await materialise(c.dir);
+  return { repo: await GitRepo.local(path, signal), base, head, dispose: () => rm(path, { recursive: true, force: true }) };
+}
+
 export interface CaseResult {
   id: string;
   clean: boolean;
@@ -91,13 +106,14 @@ export interface CaseResult {
   overruns: number;
 }
 
-export async function runCase(c: EvalCase, experiment: Experiment, provider: ModelProvider, configYaml: string | null, signal: AbortSignal): Promise<CaseResult & { result: PipelineResult }> {
-  const work = await materialise(c.dir);
+export async function runCase(c: EvalCase, experiment: Experiment, provider: ModelProvider, configured: Config, signal: AbortSignal, matcher?: Matcher): Promise<CaseResult & { result: PipelineResult }> {
+  const needsMatcher = c.defects.some((d) => !d.lines);
+  if (needsMatcher && !matcher) throw new Error(`${c.id} has defects without a position, which takes a model to compare`);
+  const work = await openCase(c, signal);
   const telemetry = new Telemetry("error");
   try {
     const setup: { features: Partial<Features>; config: Partial<Config["verification"]> } = EXPERIMENTS[experiment];
-    const config = parseConfig(configYaml);
-    Object.assign(config.verification, setup.config);
+    const config: Config = { ...configured, verification: { ...configured.verification, ...setup.config } };
     const result = await runPipeline({
       snapshot: {
         repositoryId: 0,
@@ -109,7 +125,7 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
         configDigest: configDigest(config, ""),
         policyVersion: POLICY_VERSION,
       },
-      repo: await GitRepo.local(work.path, signal),
+      repo: work.repo,
       config,
       rulesText: "",
       provider,
@@ -118,9 +134,10 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
       pullRequest: c.pullRequest,
       features: { ...FULL_PIPELINE, ...setup.features },
     });
-    return { ...score(c, result), durationMs: Date.now() - telemetry.startedAt, result };
+    const durationMs = Date.now() - telemetry.startedAt;
+    return { ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()), durationMs, result };
   } finally {
-    await rm(work.path, { recursive: true, force: true });
+    await work.dispose();
   }
 }
 
@@ -128,12 +145,20 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
 const TOLERANCE = 2;
 const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
 
-function score(c: EvalCase, result: PipelineResult): Omit<CaseResult, "durationMs"> {
+/** Which comment describes which defect, for the defects that have no position. */
+async function described(c: EvalCase, result: PipelineResult, matcher: Matcher, signal: AbortSignal): Promise<Map<number, number>> {
+  const loose = c.defects.flatMap((d, i) => (d.lines ? [] : [i]));
+  const comments = [...result.publish, ...result.overflow].map((f) => `${f.title}\n${f.claim}\n${f.triggerCondition}`);
+  const pairs = await matcher(comments, loose.map((i) => c.defects[i]!.note), signal);
+  return new Map([...pairs].map(([comment, defect]) => [comment, loose[defect]!]));
+}
+
+function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>): Omit<CaseResult, "durationMs"> {
   const open = [...c.defects];
   const published: CaseResult["published"] = [];
-  for (const f of [...result.publish, ...result.overflow]) {
+  for (const [i, f] of [...result.publish, ...result.overflow].entries()) {
     const at = open.findIndex(
-      (d) => d.path === f.anchor.path && d.side === f.anchor.side && f.anchor.line >= d.lines[0] - TOLERANCE && f.anchor.line <= d.lines[1] + TOLERANCE,
+      (d) => !d.lines ? d === c.defects[pairs.get(i) ?? -1] : d.path === f.anchor.path && d.side === f.anchor.side && f.anchor.line >= d.lines[0] - TOLERANCE && f.anchor.line <= d.lines[1] + TOLERANCE,
     );
     if (at >= 0) open.splice(at, 1);
     published.push({ title: f.title, location: `${f.anchor.path}:${f.anchor.line}`, matched: at >= 0 });

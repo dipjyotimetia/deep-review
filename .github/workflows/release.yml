@@ -25,7 +25,7 @@ jobs:
       - name: Package
         run: |
           test -z "$(git status --porcelain dist)" || { echo "dist is out of date"; exit 1; }
-          tar -czf "deep-review-${GITHUB_REF_NAME}.tar.gz" action.yml README.md dist
+          tar -czf "deep-review-${GITHUB_REF_NAME}.tar.gz" action.yml reproduce confirm README.md docs dist
           sha256sum "deep-review-${GITHUB_REF_NAME}.tar.gz" > SHA256SUMS
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:

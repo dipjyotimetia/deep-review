@@ -5,11 +5,15 @@ import { estimateTokens } from "../evidence/store.ts";
 import { GitRepo } from "../git/repo.ts";
 import { knownFindings, previousSummary, type SummaryState } from "../github/metadata.ts";
 import type { GitHubPort, PullRequest } from "../github/port.ts";
-import { isCurrent, publishFindings, publishSummary, type PublicationResult } from "../github/publisher.ts";
+import { isCurrent, publishFindings, publishFixed, publishSummary, type PublicationResult } from "../github/publisher.ts";
 import { renderSummary } from "../github/render.ts";
 import type { ModelProvider } from "../models/provider.ts";
 import { sha256 } from "../security/hash.ts";
 import { revealInvisible } from "../security/text.ts";
+import { PlanSchema, type Plan } from "../reproduce/contracts.ts";
+import type { LinterResult } from "../report/sarif-import.ts";
+import { toSarif } from "../report/sarif.ts";
+import { MissingCredentials, providersOf } from "../models/router.ts";
 import { buildReport, evidenceView, type ReviewReport } from "../telemetry/report.ts";
 import type { Telemetry } from "../telemetry/telemetry.ts";
 import { ENGINE_VERSION, POLICY_VERSION } from "../version.ts";
@@ -30,13 +34,17 @@ export interface ReviewOptions {
   force: boolean;
   telemetry: Telemetry;
   signal: AbortSignal;
-  createProvider: () => ModelProvider;
+  createProvider: (config: Config) => ModelProvider;
+  linters?: LinterResult[];
   retryBackoffMs?: number;
 }
 
 export interface ReviewOutcome {
   report: ReviewReport;
   summary: string;
+  sarif: object | null;
+  /** For the job that tries to reproduce findings. Null when there is nothing to run. */
+  plan: Plan | null;
 }
 
 /** Project conventions come from the trusted base commit. A pull request cannot change how it is reviewed. */
@@ -62,7 +70,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
   const skip = (reason: string): ReviewOutcome => {
     telemetry.log("info", "review skipped", { reason });
     const report = buildReport("skipped", [reason], telemetry);
-    return { report, summary: renderSummary(report, null) };
+    return { report, summary: renderSummary(report, null), sarif: null, plan: null };
   };
 
   const pr = await telemetry.span("github.fetch_snapshot", () => github.pullRequest());
@@ -79,6 +87,13 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     telemetry.configure(config.observability["log-level"]);
     const refusal = whyNotReviewed(pr, config);
     if (refusal) return skip(refusal);
+    let provider: ModelProvider;
+    try {
+      provider = options.createProvider(config);
+    } catch (error) {
+      if (error instanceof MissingCredentials) return skip(error.message);
+      throw error;
+    }
 
     const rulesText = await loadRules(repo, pr.baseSha, config.rules);
     const snapshot: ReviewSnapshot = Object.freeze({
@@ -101,6 +116,10 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     const since = options.force ? null : await incrementalStart(previous?.state ?? null, snapshot, config, repo);
     timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 - (Date.now() - telemetry.startedAt));
 
+    const known = knownFindings(await github.reviewComments(), bot);
+    // Resolved by a person. That is their decision, so it is neither checked nor posted again.
+    const settled = new Set(known.length === 0 ? [] : (await github.reviewThreads().catch(() => [])).filter((t) => t.resolved).map((t) => t.commentId));
+
     telemetry.log("info", "review started", { pullRequest: pr.number, head: pr.headSha, mergeBase: mergeBaseSha, incremental: since !== null });
     const result = await telemetry.span("review.run", async () =>
       runPipeline({
@@ -108,12 +127,14 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
         repo,
         config,
         rulesText,
-        provider: options.createProvider(),
+        provider,
         telemetry,
         signal,
         pullRequest: { title: pr.title, body: pr.body },
         since,
-        known: knownFindings(await github.reviewComments(), bot),
+        known,
+        open: known.filter((k) => !settled.has(k.commentId)),
+        linters: options.linters ?? [],
         ...(options.retryBackoffMs === undefined ? {} : { retryBackoffMs: options.retryBackoffMs }),
       }),
     );
@@ -121,17 +142,20 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     if (options.signal.aborted) {
       // A newer run has taken over. Publishing now would only race with it.
       const report = buildReport("stale", ["the review was cancelled"], telemetry, snapshot, result);
-      return { report, summary: renderSummary(report, null) };
+      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
     }
 
     const publication: PublicationResult | "stale" = await telemetry.span("github.publish", async () => {
       if (options.dryRun) return { posted: result.publish, alreadyThere: [], unattached: [] };
       if (!(await isCurrent(github, snapshot, pr.baseRef))) return "stale";
-      return publishFindings(github, snapshot, result.publish, evidenceView(result.records), bot, options.retryBackoffMs);
+      const outcome = await publishFindings(github, snapshot, result.publish, evidenceView(result.records), bot, options.retryBackoffMs);
+      const { marked, resolved } = await publishFixed(github, result.fixed, snapshot.headSha);
+      if (marked > 0) telemetry.log("info", "earlier findings fixed", { marked, resolved });
+      return outcome;
     });
     if (publication === "stale") {
       const report = buildReport("stale", ["the pull request changed while it was being reviewed"], telemetry, snapshot, result);
-      return { report, summary: renderSummary(report, null) };
+      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
     }
 
     const report = buildReport(result.status, result.statusReasons, telemetry, snapshot, result);
@@ -149,11 +173,29 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
       publication.unattached,
     );
     if (!options.dryRun && config.publication["update-summary"]) await publishSummary(github, summary, bot, options.retryBackoffMs);
-    return { report, summary };
+    const posted = new Set(publication.posted.map((f) => f.fingerprint));
+    const tests = options.dryRun ? [] : result.tests.filter((t) => posted.has(t.fingerprint));
+    const { reproduction } = config;
+    const plan =
+      tests.length === 0
+        ? null
+        : PlanSchema.parse({
+            version: 1,
+            repository: options.repository,
+            pullRequest: pr.number,
+            baseSha: mergeBaseSha,
+            headSha: pr.headSha,
+            image: reproduction.image,
+            command: reproduction.command,
+            timeoutSeconds: reproduction["timeout-seconds"],
+            memoryMb: reproduction["memory-mb"],
+            tests,
+          });
+    return { report, summary, sarif: toSarif([...result.publish, ...result.overflow], snapshot.headSha), plan };
   } catch (error) {
     if (error instanceof ConfigError) {
       const report = buildReport("failed", [error.message], telemetry);
-      return { report, summary: renderSummary(report, null) };
+      return { report, summary: renderSummary(report, null), sarif: null, plan: null };
     }
     throw error;
   } finally {
@@ -163,6 +205,8 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
 }
 
 function whyNotReviewed(pr: PullRequest, config: Config): string | null {
+  // OpenAI's documentation rules this out: https://learn.chatgpt.com/docs/auth/ci-cd-auth
+  if (pr.isPublic && providersOf(config).includes("codex")) return "a ChatGPT plan may not be used for public repositories, so use the openai provider with an API key here";
   if (pr.draft && !config.review["review-drafts"]) return "the pull request is a draft";
   if (pr.headRepoId !== pr.baseRepoId) {
     const policy = config.security["external-forks"];

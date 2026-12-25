@@ -1,12 +1,14 @@
 {
   "name": "deep-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "private": true,
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@actions/github": "^9.1.1",
     "@anthropic-ai/sdk": "^1.25.0",
+    "@google/genai": "^3.12.0",
+    "openai": "^7.82.1",
     "picomatch": "^4.0.7",
     "web-tree-sitter": "^0.27.3",
     "yaml": "^2.9.1",
@@ -21,7 +23,8 @@
     "tree-sitter-python": "^0.25.0",
     "tree-sitter-rust": "^0.24.0",
     "tree-sitter-typescript": "^0.23.2",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "typescript6": "npm:typescript@6.0.3"
   },
   "description": "Evidence-grounded AI code review for GitHub Actions",
   "engines": {

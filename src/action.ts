@@ -1,8 +1,10 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import * as core from "@actions/core";
 import { GitHubClient } from "./github/client.ts";
-import { AnthropicProvider } from "./models/anthropic.ts";
+import { KEYED, ProviderRouter, type Credentials } from "./models/router.ts";
 import { reviewPullRequest } from "./orchestrator/review.ts";
+import { readSarif } from "./report/sarif-import.ts";
+import { exportOtlp, otlpTarget } from "./telemetry/otlp.ts";
 import { Telemetry } from "./telemetry/telemetry.ts";
 
 /** Composite actions do not turn inputs into INPUT_* variables, so action.yml maps them one by one. */
@@ -23,14 +25,17 @@ async function pullRequestNumber(): Promise<number> {
 
 async function main(): Promise<void> {
   const token = required("DEEP_REVIEW_GITHUB_TOKEN", "The github-token input");
-  const apiKey = env("DEEP_REVIEW_ANTHROPIC_API_KEY");
   core.setSecret(token);
-  if (apiKey) core.setSecret(apiKey);
-  else {
-    // Workflows started by Dependabot do not get repository secrets.
-    core.warning("Review skipped: the anthropic-api-key input is empty");
-    core.setOutput("status", "skipped");
-    return;
+  const credentials: Credentials = { keys: {}, baseUrls: {} };
+  for (const id of KEYED) {
+    const prefix = `DEEP_REVIEW_${id.toUpperCase().replaceAll("-", "_")}`;
+    const key = env(`${prefix}_API_KEY`);
+    if (key) {
+      core.setSecret(key);
+      credentials.keys[id] = key;
+    }
+    const url = env(`${prefix}_BASE_URL`);
+    if (url) credentials.baseUrls![id] = url;
   }
 
   const maxCost = env("DEEP_REVIEW_MAX_COST_USD");
@@ -40,7 +45,7 @@ async function main(): Promise<void> {
   const cancel = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
 
-  const { report, summary } = await reviewPullRequest({
+  const { report, summary, sarif, plan } = await reviewPullRequest({
     github: new GitHubClient(token, repository, number, env("GITHUB_API_URL") || undefined),
     repository,
     gitRemote: `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}.git`,
@@ -48,14 +53,16 @@ async function main(): Promise<void> {
     configPath: env("DEEP_REVIEW_CONFIG_PATH") || ".github/ai-review.yml",
     overrides: {
       ...(env("DEEP_REVIEW_PROFILE") ? { profile: env("DEEP_REVIEW_PROFILE") } : {}),
+      ...(env("DEEP_REVIEW_PROVIDER") ? { provider: env("DEEP_REVIEW_PROVIDER") } : {}),
       ...(maxCost ? { maxCostUsd: Number(maxCost) } : {}),
     },
     bot: env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]",
     dryRun: env("DEEP_REVIEW_DRY_RUN") === "true",
     force: env("DEEP_REVIEW_FORCE") === "true",
+    linters: await readSarif(env("DEEP_REVIEW_SARIF_FILES").split("\n").map((p) => p.trim()).filter(Boolean).map((p) => resolve(env("GITHUB_WORKSPACE") || ".", p))),
     telemetry: new Telemetry(),
     signal: cancel.signal,
-    createProvider: () => new AnthropicProvider(apiKey, env("DEEP_REVIEW_ANTHROPIC_BASE_URL") || undefined),
+    createProvider: (config) => new ProviderRouter(config, credentials),
   });
 
   const reportPath = join(env("RUNNER_TEMP") || ".", "deep-review-report.json");
@@ -64,8 +71,19 @@ async function main(): Promise<void> {
   core.setOutput("findings", report.findings?.published ?? 0);
   core.setOutput("cost-usd", (report.costMicros / 1_000_000).toFixed(6));
   core.setOutput("report-path", reportPath);
+  const sarifPath = sarif ? join(env("RUNNER_TEMP") || ".", "deep-review.sarif") : "";
+  if (sarif) await Bun.write(sarifPath, JSON.stringify(sarif, null, 2));
+  core.setOutput("sarif-path", sarifPath);
+  const planPath = plan ? join(env("RUNNER_TEMP") || ".", "deep-review-plan.json") : "";
+  if (plan) await Bun.write(planPath, JSON.stringify(plan));
+  core.setOutput("reproduction-plan-path", planPath);
   if (env("GITHUB_STEP_SUMMARY")) await core.summary.addRaw(summary.replace(/<!--[\s\S]*?-->\s*$/, ""), true).write();
 
+  const collector = otlpTarget(process.env);
+  const problem = collector && (await exportOtlp(report, collector));
+  if (problem) core.warning(`Telemetry was not exported: ${problem}`);
+
+  if (report.status === "skipped") core.notice(`Review skipped: ${report.statusReasons.join("; ")}`);
   if (report.status === "failed") core.setFailed(`Review failed: ${report.statusReasons.join("; ")}`);
   else if (report.status === "partial") core.warning(`Review incomplete: ${report.statusReasons.join("; ")}`);
 }

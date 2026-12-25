@@ -47,6 +47,10 @@
         "critical-ignores-limits": {
           "default": true,
           "type": "boolean"
+        },
+        "resolve-fixed": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -58,15 +62,38 @@
         "provider": {
           "default": "anthropic",
           "type": "string",
-          "const": "anthropic"
+          "enum": [
+            "anthropic",
+            "openai",
+            "gemini",
+            "openai-compatible",
+            "claude-code",
+            "codex",
+            "copilot"
+          ]
+        },
+        "base-url": {
+          "type": "string"
         },
         "generator": {
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-haiku-5-5",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "low",
@@ -92,9 +119,21 @@
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-sonnet-5-6",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "medium",
@@ -120,9 +159,21 @@
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-haiku-5-5",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "low",
@@ -148,9 +199,21 @@
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-sonnet-5-6",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "medium",
@@ -176,9 +239,21 @@
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-sonnet-5-6",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "high",
@@ -204,9 +279,21 @@
           "default": {},
           "type": "object",
           "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "gemini",
+                "openai-compatible",
+                "claude-code",
+                "codex",
+                "copilot"
+              ]
+            },
             "model": {
-              "default": "claude-haiku-5-5",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "effort": {
               "default": "low",
@@ -239,19 +326,19 @@
             "properties": {
               "input": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "minimum": 0
               },
               "output": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "minimum": 0
               },
               "cache-write": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "minimum": 0
               },
               "cache-read": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "minimum": 0
               }
             },
             "required": [
@@ -380,6 +467,10 @@
         },
         "semantic-rerank": {
           "default": false,
+          "type": "boolean"
+        },
+        "type-analysis": {
+          "default": true,
           "type": "boolean"
         }
       },
@@ -533,6 +624,51 @@
         "update-summary": {
           "default": true,
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "reproduction": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[a-z0-9][\\w.\\-/:]*@sha256:[0-9a-f]{64}$"
+        },
+        "command": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "test-path": {
+          "default": "deep-review-{id}.test",
+          "type": "string"
+        },
+        "timeout-seconds": {
+          "default": 120,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        },
+        "memory-mb": {
+          "default": 2048,
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 16384
+        },
+        "max-findings": {
+          "default": 2,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
         }
       },
       "additionalProperties": false

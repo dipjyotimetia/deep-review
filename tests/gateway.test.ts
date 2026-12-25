@@ -10,6 +10,7 @@ const usage = { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 };
 const reply = (text: string, stop: ModelReply["stop"] = "complete"): ModelReply => ({ text, stop, usage });
 const request: ModelRequest<{ ok: boolean }> = {
   task: "judge",
+  provider: "anthropic",
   model: "claude-sonnet-5-6",
   effort: "low",
   maxOutputTokens: 1000,
