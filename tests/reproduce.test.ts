@@ -137,7 +137,7 @@ test("probe", async () => {
   for (const path of ["/work/x", "/x", "/work/src/total.ts"]) expect(() => writeFileSync(path, "x")).toThrow();
   writeFileSync("/tmp/x", "x");
   expect(Object.keys(networkInterfaces()).filter((n) => n !== "lo")).toEqual([]);
-  expect(await fetch("https://api.github.com").then(() => "reached", () => "blocked")).toBe("blocked");
+  expect(await fetch("https://1.1.1.1").then(() => "reached", () => "blocked")).toBe("blocked");
   const status = readFileSync("/proc/self/status", "utf8");
   expect(status).toMatch(/CapEff:\\s+0000000000000000/);
   expect(status).toMatch(/NoNewPrivs:\\s+1/);
