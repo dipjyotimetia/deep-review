@@ -47,9 +47,19 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Retries belong to us.** The SDK's own retries are turned off, because a retry it does not report is money that cannot be accounted for. A 429 or 529 returns the reservation. A timeout or another 5xx keeps it.
 
+**The last request takes what is left.** Requests reserve their worst case, so near the end of a budget a request is often refused although its real cost would fit. That request is usually the second opinion on a critical finding, and without it the finding is dropped. A request may therefore run with a lower output limit, down to half. The reservation is still the worst case of what is actually sent. A reply that is cut off gets one more try with twice the limit.
+
 **Output limits include thinking.** `max-output-tokens` covers the model's reasoning too, so the defaults are higher than the JSON needs. Only used tokens are billed, but the full limit is reserved while a request runs.
 
 **No automatic model fallback.** When a model declines a request, that part is reported as not reviewed. Switching to another model silently would change the cost and send code to a model nobody chose.
+
+**The judge reasons first and decides last.** Structured output is written in the order of the schema, so the fields for evidence and reason come before the scores, and the verdict comes last. The judge does not learn who proposed a finding or how severe they thought it was. It sees the repository's conventions, because they can show that something is intended.
+
+**Nothing verified gets lost.** Findings over the comment limit, or with a position that GitHub refuses, are listed in the summary. The next summary replaces it, so such a review is not continued: the next push is reviewed from the start.
+
+**Generated files.** A file is skipped when its header says that it is generated, but only when the target branch's version says so. Otherwise a pull request could hide code by adding the marker. Migrations are always reviewed.
+
+**Acceptance.** The report counts how many comments were fixed, closed by a person, or got a 👍 or 👎. No model takes part in that, so it is the check on the judge that matters most in production.
 
 **Fingerprints use the source line.** Models word the same problem differently every time. The fingerprint covers category, file, symbol and anchored line, and a similarity check covers the rest.
 

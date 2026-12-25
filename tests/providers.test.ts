@@ -72,7 +72,7 @@ describe("openai", () => {
     expect(await other.generate(request("openai-compatible", "m"), signal)).toMatchObject({ text: '{"ok":true}', stop: "complete", usage: { input: 10, output: 5 } });
     expect(seen[0]!.body).toMatchObject({ response_format: { type: "json_schema" }, max_tokens: 900 });
     answer = completion(undefined);
-    expect(other.generate(request("openai-compatible", "m"), signal)).rejects.toMatchObject({ billing: "ambiguous" });
+    await expect(other.generate(request("openai-compatible", "m"), signal)).rejects.toMatchObject({ billing: "ambiguous" });
   });
 });
 
@@ -135,7 +135,7 @@ describe("subscriptions", () => {
   });
   test("a refused sign-in is final, and a used-up plan says so", async () => {
     await install("claude", JSON.stringify({ ...CLAUDE, is_error: true, api_error_status: 401 }), 1);
-    expect(run("claude-code")).rejects.toMatchObject({ message: expect.stringContaining("signed in"), retryable: false, billing: "unbilled" });
+    await expect(run("claude-code")).rejects.toMatchObject({ message: expect.stringContaining("signed in"), retryable: false, billing: "unbilled" });
     await Bun.sleep(100);
     await install("claude", JSON.stringify({ ...CLAUDE, is_error: true, api_error_status: 429 }), 1);
     await expect(run("claude-code")).rejects.toMatchObject({ message: expect.stringContaining("limit") });
@@ -186,7 +186,7 @@ describe("choosing providers", () => {
     await router.generate(request("gemini", "m"), signal).catch(() => {});
     await router.generate(request("openai", "m"), signal).catch(() => {});
     expect(seen.map((s) => s.path.split("/")[1])).toEqual(["gemini", "openai"]);
-    expect(router.generate(request("anthropic", "m"), signal)).rejects.toThrow("not set up");
+    await expect(router.generate(request("anthropic", "m"), signal)).rejects.toThrow("not set up");
   });
   test("no credentials at all skips the review, a missing one of several is an error", () => {
     expect(() => new ProviderRouter(parseConfig(null), { keys: {} })).toThrow(MissingCredentials);

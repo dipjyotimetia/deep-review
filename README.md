@@ -26,7 +26,7 @@ jobs:
   review:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # longer than the time limit of any profile
     steps:
       - uses: dipjyotimetia/deep-review@FULL_COMMIT_SHA
         with:

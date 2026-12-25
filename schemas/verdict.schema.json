@@ -2,49 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "verdict": {
-      "type": "string",
-      "enum": [
-        "accept",
-        "reject",
-        "abstain"
-      ]
-    },
-    "technical_correctness": {
-      "type": "number",
-      "description": "0 to 100"
-    },
-    "evidence_sufficiency": {
-      "type": "number",
-      "description": "0 to 100"
-    },
-    "regression_relevance": {
-      "type": "number",
-      "description": "0 to 100"
-    },
-    "actionability": {
-      "type": "number",
-      "description": "0 to 100"
-    },
-    "present_in_base": {
-      "type": "string",
-      "enum": [
-        "no",
-        "unchanged",
-        "worsened",
-        "unknown"
-      ],
-      "description": "Whether the defect already exists in the base revision"
-    },
-    "verified_severity": {
-      "type": "string",
-      "enum": [
-        "critical",
-        "high",
-        "medium",
-        "low"
-      ]
-    },
     "supporting_evidence_ids": {
       "type": "array",
       "items": {
@@ -73,20 +30,63 @@
     "decision_reason": {
       "type": "string",
       "description": "One or two sentences citing evidence IDs"
+    },
+    "present_in_base": {
+      "type": "string",
+      "enum": [
+        "no",
+        "unchanged",
+        "worsened",
+        "unknown"
+      ],
+      "description": "Whether the defect already exists in the base revision"
+    },
+    "technical_correctness": {
+      "type": "number",
+      "description": "0 to 100"
+    },
+    "evidence_sufficiency": {
+      "type": "number",
+      "description": "0 to 100"
+    },
+    "regression_relevance": {
+      "type": "number",
+      "description": "0 to 100"
+    },
+    "actionability": {
+      "type": "number",
+      "description": "0 to 100"
+    },
+    "verified_severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "reject",
+        "abstain"
+      ]
     }
   },
   "required": [
-    "verdict",
-    "technical_correctness",
-    "evidence_sufficiency",
-    "regression_relevance",
-    "actionability",
-    "present_in_base",
-    "verified_severity",
     "supporting_evidence_ids",
     "contradicting_evidence_ids",
     "missing_evidence",
     "unresolved_assumptions",
-    "decision_reason"
+    "decision_reason",
+    "present_in_base",
+    "technical_correctness",
+    "evidence_sufficiency",
+    "regression_relevance",
+    "actionability",
+    "verified_severity",
+    "verdict"
   ]
 }

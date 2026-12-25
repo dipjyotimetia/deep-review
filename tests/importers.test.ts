@@ -51,14 +51,14 @@ test("Martian and SWE-PRBench", async () => {
 
 test("a file in another format is refused", async () => {
   await put("corpus/manifest.json", [{ nope: 1 }]);
-  expect(importBenchmark("reviewbench", dir, dir, 1, lookup, () => {})).rejects.toThrow("expected format");
+  await expect(importBenchmark("reviewbench", dir, dir, 1, lookup, () => {})).rejects.toThrow("expected format");
 });
 
 test("defects without a position are compared by a model, one to one", async () => {
   const [local] = (await loadCases("evals/cases")).filter((c) => c.id === "go-payment-idempotency");
   const c: EvalCase = { ...local!, defects: [{ side: "RIGHT", severity: "high", note: "Payment can run twice" }, { side: "RIGHT", severity: "low", note: "Something else" }] };
   const reviewer = new ScriptedProvider(c.scripted);
-  expect(runCase(c, "full", reviewer, parseConfig(null), signal)).rejects.toThrow("takes a model");
+  await expect(runCase(c, "full", reviewer, parseConfig(null), signal)).rejects.toThrow("takes a model");
   let asked = "";
   const judge: ModelProvider = {
     name: "matcher",

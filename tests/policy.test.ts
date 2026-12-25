@@ -115,4 +115,10 @@ describe("untrusted text in comments", () => {
     const token = `ghp_${"a".repeat(36)}`;
     expect(redactSecrets(`t = ${token}; password: "hunter2hunter2"`)).toBe('t = [REDACTED]; password: "[REDACTED]"');
   });
+  test.each([
+    ["stripe", ["sk", "live", "a1B2".repeat(6)].join("_")],
+    ["npm", ["npm", "a1B2".repeat(9)].join("_")],
+    ["gitlab", `glpat-${"a1B2".repeat(5)}`],
+    ["slack webhook", `hooks.slack.com/services/T000/B000/${"a1B2".repeat(6)}`],
+  ])("a %s credential is removed", (_, secret) => expect(redactSecrets(`x(${secret})`)).toBe("x([REDACTED])"));
 });

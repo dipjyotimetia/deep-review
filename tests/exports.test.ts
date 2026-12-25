@@ -68,6 +68,6 @@ test("results of other linters become hypotheses on changed lines only", async (
   expect(found).toHaveLength(2);
   expect(found[0]).toMatchObject({ origin: "linter/My-Tool/no-unsafe-b-", deterministicProof: false, claim: "Bad thing", severity: "high", anchorQuote: "  two();" });
   await Bun.write(join(dir, "b.sarif"), "{}");
-  expect(readSarif([dir])).rejects.toThrow("could not be read");
+  await expect(readSarif([dir])).rejects.toThrow("could not be read");
   await rm(dir, { recursive: true });
 });

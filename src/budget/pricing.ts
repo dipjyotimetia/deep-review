@@ -97,6 +97,14 @@ export class PriceTable {
     return Math.ceil(nanos / 1000);
   }
 
+  /** The most output that a reservation of this size pays for. The inverse of worstCaseMicros. */
+  affordableOutput(model: string, promptTokens: number, micros: number, caching: boolean): number {
+    const { output } = this.rates(model, promptTokens);
+    if (output === 0) return Number.MAX_SAFE_INTEGER;
+    // Costs are rounded up to whole micro-dollars, so one is kept back.
+    return Math.max(0, Math.floor(((micros - this.worstCaseMicros(model, promptTokens, 0, caching) - 1) * 1000) / output));
+  }
+
   /** Upper bound: nothing is read from cache, and everything is written to it when caching is on. */
   worstCaseMicros(model: string, promptTokens: number, maxOutputTokens: number, caching: boolean): number {
     return this.costMicros(model, {

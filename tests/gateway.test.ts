@@ -21,24 +21,28 @@ const request: ModelRequest<{ ok: boolean }> = {
 };
 
 function setup(steps: (ModelReply | Error)[], maxCostMicros = 1_000_000) {
+  const limits: number[] = [];
   const budget = new BudgetController({ maxCostMicros, discoveryCostMicros: maxCostMicros, maxModelCalls: 20, maxEscalations: 0, maxConcurrentCalls: 2 });
   let calls = 0;
   const provider: ModelProvider = {
     name: "test",
     countTokens: async () => 1000,
-    generate: async () => {
+    generate: async (r) => {
+      limits.push(r.maxOutputTokens);
       const step = steps[calls++];
       if (step instanceof Error) throw step;
       return step!;
     },
   };
   const gateway = new ModelGateway(provider, budget, new PriceTable(), new Telemetry("error"), new AbortController().signal, 1);
-  return { budget, calls: () => calls, run: () => gateway.call(request, "judgement") };
+  return { budget, limits, calls: () => calls, run: () => gateway.call(request, "judgement") };
 }
 
 // 1050 input tokens at $2 and 1000 output tokens at $10 per million.
 const RESERVED = 12_100;
 const ACTUAL = 3_000;
+/** The same with half the output, which is the least that is worth sending. */
+const LEAST = 7_100;
 
 describe("model gateway", () => {
   test("a rate limit costs nothing and is retried", async () => {
@@ -53,11 +57,11 @@ describe("model gateway", () => {
   });
   test("retries stop after three attempts, and a bad key is not retried at all", async () => {
     const limited = setup(Array.from({ length: 9 }, () => new ProviderError("529", "unbilled", true)));
-    expect(limited.run()).rejects.toBeInstanceOf(ModelUnavailable);
+    await expect(limited.run()).rejects.toBeInstanceOf(ModelUnavailable);
     await Bun.sleep(30);
     expect(limited.calls()).toBe(3);
     const denied = setup([new ProviderError("401", "unbilled", false)]);
-    expect(denied.run()).rejects.toThrow("401");
+    await expect(denied.run()).rejects.toThrow("401");
     expect(denied.calls()).toBeLessThanOrEqual(1);
   });
   test("one malformed reply is recovered, two are not, and both are paid for", async () => {
@@ -71,6 +75,8 @@ describe("model gateway", () => {
   test("a truncated reply is not trusted, even when it parses", async () => {
     const s = setup([reply('{"ok":true}', "truncated"), reply('{"ok":true}', "truncated")]);
     await expect(s.run()).rejects.toThrow("usable");
+    // The same limit would cut it off at the same place.
+    expect(s.limits).toEqual([1000, 2000]);
   });
   test("a refusal is final", async () => {
     const s = setup([reply("", "refused")]);
@@ -78,8 +84,18 @@ describe("model gateway", () => {
     expect(s.calls()).toBe(1);
   });
   test("without budget there is no request", async () => {
-    const s = setup([reply('{"ok":true}')], RESERVED - 1);
+    const s = setup([reply('{"ok":true}')], LEAST - 1);
     await expect(s.run()).rejects.toThrow("budget");
     expect(s.calls()).toBe(0);
+  });
+  test("with a little less than the full budget, the output limit shrinks and the reservation still holds", async () => {
+    for (const money of [RESERVED - 1, 9_000, LEAST]) {
+      const s = setup([new ProviderError("timeout", "ambiguous", false)], money);
+      await expect(s.run()).rejects.toBeInstanceOf(ModelUnavailable);
+      expect(s.limits[0]!).toBeGreaterThanOrEqual(500);
+      expect(s.limits[0]!).toBeLessThan(1000);
+      expect(new PriceTable().worstCaseMicros(request.model, 1050, s.limits[0]!, false)).toBeLessThanOrEqual(money);
+      expect(s.budget.state.spentMicros).toBeLessThanOrEqual(money);
+    }
   });
 });

@@ -582,6 +582,9 @@
             "**/dist/**",
             "**/generated/**",
             "**/*.min.js",
+            "**/*.min.css",
+            "**/*.map",
+            "**/npm-shrinkwrap.json",
             "**/*.snap"
           ],
           "type": "array",

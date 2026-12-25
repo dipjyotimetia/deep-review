@@ -32,17 +32,12 @@ var __toESM = (mod, isNodeMode, target) => {
   return to;
 };
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
-var __returnValue = (v) => v;
-function __exportSetter(name, newValue) {
-  this[name] = __returnValue.bind(null, newValue);
-}
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, {
       get: all[name],
       enumerable: true,
-      configurable: true,
-      set: __exportSetter.bind(all, name)
+      configurable: true
     });
 };
 var __esm = (fn, res, err) => () => {
@@ -77,6 +72,7 @@ var require_typescript = __commonJS(function(exports, module) {
   ***************************************************************************** */
   var ts = {};
   ((module2) => {
+    "use strict";
     var __defProp = Object.defineProperty;
     var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
     var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -7194,7 +7190,7 @@ ${lanes.join(`
       return PragmaKindFlags2;
     })(PragmaKindFlags || {});
     var commentPragmas = {
-      reference: {
+      "reference": {
         args: [
           { name: "types", optional: true, captureSpan: true },
           { name: "lib", optional: true, captureSpan: true },
@@ -7219,19 +7215,19 @@ ${lanes.join(`
       "ts-nocheck": {
         kind: 2
       },
-      jsx: {
+      "jsx": {
         args: [{ name: "factory" }],
         kind: 4
       },
-      jsxfrag: {
+      "jsxfrag": {
         args: [{ name: "factory" }],
         kind: 4
       },
-      jsximportsource: {
+      "jsximportsource": {
         args: [{ name: "factory" }],
         kind: 4
       },
-      jsxruntime: {
+      "jsxruntime": {
         args: [{ name: "factory" }],
         kind: 4
       }
@@ -37760,11 +37756,11 @@ ${lanes.join(`
       defaultValueDescription: false
     };
     var jsxOptionMap = new Map(Object.entries({
-      preserve: 1,
+      "preserve": 1,
       "react-native": 3,
       "react-jsx": 4,
       "react-jsxdev": 5,
-      react: 2
+      "react": 2
     }));
     var inverseJsxOptionMap = new Map(mapIterator(jsxOptionMap.entries(), ([key, value]) => ["" + value, key]));
     var libEntries = [
@@ -162401,16 +162397,16 @@ ${options.prefix}` : `
       smart: 2
     }));
     var defaultTypeSafeList = {
-      jquery: {
+      "jquery": {
         match: /jquery(-[\d.]+)?(\.intellisense)?(\.min)?\.js$/i,
         types: ["jquery"]
       },
-      WinJS: {
+      "WinJS": {
         match: /^(.*\/winjs-[.\d]+)\/js\/base\.js$/i,
         exclude: [["^", 1, "/.*"]],
         types: ["winjs"]
       },
-      Kendo: {
+      "Kendo": {
         match: /^(.*\/kendo(-ui)?)\/kendo\.all(\.min)?\.js$/i,
         exclude: [["^", 1, "/.*"]],
         types: ["kendo-ui"]
@@ -162420,7 +162416,7 @@ ${options.prefix}` : `
         exclude: [["^", 1, "/.*"]],
         types: ["office"]
       },
-      References: {
+      "References": {
         match: /^(.*\/_references\.js)$/i,
         exclude: [["^", 1, "$"]]
       }

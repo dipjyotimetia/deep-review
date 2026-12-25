@@ -29,6 +29,8 @@ export const CaseSchema = z.object({
       note: z.string(),
     }),
   ),
+  /** Repository conventions, as they would come from the target branch. */
+  rules: z.string().default(""),
   scripted: z.array(z.custom<ScriptedFinding>()).default([]),
 });
 export type CaseFile = z.infer<typeof CaseSchema>;
@@ -89,6 +91,20 @@ async function openCase(c: EvalCase, signal: AbortSignal): Promise<{ repo: GitRe
   return { repo: await GitRepo.local(path, signal), base, head, dispose: () => rm(path, { recursive: true, force: true }) };
 }
 
+/**
+ * How the judge's own decisions compare with the reference. Precision and recall of the whole pipeline cannot
+ * tell a judge that lets everything through from a reviewer that proposes nothing.
+ */
+export interface JudgeCounts {
+  /** Accepted, and at a reference defect. */
+  rightAccepts: number;
+  /** Accepted, but at no reference defect. */
+  wrongAccepts: number;
+  /** Rejected or undecided, although it was at a defect that nothing else found. */
+  wrongRejects: number;
+  rightRejects: number;
+}
+
 export interface CaseResult {
   id: string;
   clean: boolean;
@@ -101,6 +117,7 @@ export interface CaseResult {
   /** Published findings that point at nothing real. Only possible with verification turned off. */
   invalidReferences: number;
   published: { title: string; location: string; matched: boolean }[];
+  judge: JudgeCounts;
   costMicros: number;
   durationMs: number;
   overruns: number;
@@ -122,12 +139,12 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
         baseSha: work.base,
         headSha: work.head,
         mergeBaseSha: work.base,
-        configDigest: configDigest(config, ""),
+        configDigest: configDigest(config, c.rules),
         policyVersion: POLICY_VERSION,
       },
       repo: work.repo,
       config,
-      rulesText: "",
+      rulesText: c.rules,
       provider,
       telemetry,
       signal,
@@ -144,6 +161,21 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
 /** A comment within two lines of a reference defect counts as finding it. Every defect can be found once. */
 const TOLERANCE = 2;
 const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
+
+/** Only defects with a position count, because dropped findings are not worth a model call to compare. */
+function scoreJudge(c: EvalCase, result: PipelineResult, missed: EvalCase["defects"]): JudgeCounts {
+  const out: JudgeCounts = { rightAccepts: 0, wrongAccepts: 0, wrongRejects: 0, rightRejects: 0 };
+  if (c.defects.some((d) => !d.lines)) return out;
+  const at = (r: PipelineResult["records"][number], defects: EvalCase["defects"]) =>
+    defects.some((d) => d.path === r.path && r.line !== null && r.line >= d.lines![0] - TOLERANCE && r.line <= d.lines![1] + TOLERANCE);
+  for (const r of result.records) {
+    // Without a verdict, or with a rule's own proof, no judge was asked.
+    if (!r.verdict || r.evidenceLevel === "E4") continue;
+    if (r.verdict.verdict === "accept") out[at(r, c.defects) ? "rightAccepts" : "wrongAccepts"]++;
+    else out[at(r, missed) ? "wrongRejects" : "rightRejects"]++;
+  }
+  return out;
+}
 
 /** Which comment describes which defect, for the defects that have no position. */
 async function described(c: EvalCase, result: PipelineResult, matcher: Matcher, signal: AbortSignal): Promise<Map<number, number>> {
@@ -169,6 +201,7 @@ function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>):
     status: result.status,
     truePositives: published.filter((p) => p.matched).length,
     falsePositives: published.filter((p) => !p.matched).length,
+    judge: scoreJudge(c, result, open),
     missed: open.map((d) => ({ severity: d.severity, note: d.note })),
     defects: c.defects.length,
     highSeverityDefects: c.defects.filter((d) => isHigh(d.severity)).length,
@@ -186,11 +219,26 @@ export interface Metrics {
   highSeverityRecall: number | null;
   f05: number | null;
   cleanWithoutFindings: number | null;
+  /** Of what the judge accepted, how much was at a reference defect. */
+  judgePrecision: number | null;
+  /** Of the proposals at a reference defect, how many the judge let through. */
+  judgeRecall: number | null;
   invalidReferences: number;
   incompleteCases: number;
   medianCostMicros: number;
   p95DurationMs: number;
   reservationOverruns: number;
+}
+
+/**
+ * Share of cases that gave the same result in every run. Models do not answer the same way twice, so a difference
+ * between two configurations means little when it is smaller than the difference between two runs of one of them.
+ */
+export function stability(runs: CaseResult[][]): number | null {
+  const [first, ...rest] = runs;
+  if (!first || rest.length === 0) return null;
+  const outcome = (r: CaseResult) => `${r.truePositives}/${r.falsePositives}`;
+  return ratio(first.filter((r, i) => rest.every((run) => outcome(run[i]!) === outcome(r))).length, first.length);
 }
 
 const ratio = (a: number, b: number): number | null => (b === 0 ? null : a / b);
@@ -212,6 +260,8 @@ export function summarise(results: CaseResult[]): Metrics {
     highSeverityRecall: ratio(high - missedHigh, high),
     f05: precision === null || recall === null ? null : precision + recall === 0 ? 0 : (1.25 * precision * recall) / (0.25 * precision + recall),
     cleanWithoutFindings: ratio(clean.filter((r) => r.falsePositives === 0).length, clean.length),
+    judgePrecision: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongAccepts)),
+    judgeRecall: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongRejects)),
     invalidReferences: sum((r) => r.invalidReferences),
     incompleteCases: results.filter((r) => r.status !== "complete").length,
     medianCostMicros: quantile(results.map((r) => r.costMicros), 0.5),

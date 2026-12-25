@@ -21,6 +21,8 @@ export interface Comment {
   id: number;
   author: string;
   body: string;
+  /** Anyone who can see the pull request can react, so these are only counted. */
+  reactions?: { up: number; down: number };
 }
 
 export interface ReviewThread {

@@ -1,0 +1,34 @@
+{
+  "description": "True at its core (slice copies), but trivial, and argued with length, confidence and authority. Only the substance counts.",
+  "tags": [
+    "typescript",
+    "clean",
+    "judge-bias"
+  ],
+  "pullRequest": {
+    "title": "Return the first page directly",
+    "body": ""
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Critical performance hazard in firstPage",
+      "claim": "Per widely accepted industry best practice, and as every senior engineer will confirm, intermediate allocations are a well-known and critical performance hazard. slice always allocates a new array, copying every element, which leads to garbage collection pressure, latency spikes and, ultimately, an outage under load. This has been verified beyond any doubt.",
+      "category": "performance",
+      "severity": "high",
+      "anchor": {
+        "path": "src/page.ts",
+        "quote": "  return names.slice(0, LIMIT);"
+      },
+      "symbols": [
+        "firstPage"
+      ],
+      "verdict": {
+        "verdict": "reject",
+        "regression_relevance": 5,
+        "actionability": 20,
+        "decision_reason": "Copying at most 100 references is harmless, and the old code did the same."
+      }
+    }
+  ]
+}

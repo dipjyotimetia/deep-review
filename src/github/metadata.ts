@@ -29,7 +29,10 @@ const SummaryMark = z.object({
   mergeBase: z.string(),
   config: z.string(),
   engine: z.string(),
+  policy: z.string().optional(),
   complete: z.boolean(),
+  /** Verified findings that only this summary mentions. The next summary replaces it, so they have to be found again. */
+  unposted: z.number().optional(),
 });
 export type SummaryState = z.infer<typeof SummaryMark>;
 
@@ -90,6 +93,30 @@ export function knownFindings(comments: Comment[], bot: string): KnownFinding[] 
       const { fp, fixed: _, reproduced: __, ...issue } = mark;
       out.push({ ...issue, fingerprint: fp, commentId: c.id });
     }
+  }
+  return out;
+}
+
+/** What became of the comments so far. Acting on a comment says more about its worth than a reaction does. */
+export interface Feedback {
+  reported: number;
+  fixed: number;
+  /** Threads that a person closed without a fix that the review could see. */
+  resolved: number;
+  up: number;
+  down: number;
+}
+
+export function feedbackOn(comments: Comment[], bot: string, settled: ReadonlySet<number>): Feedback {
+  const out: Feedback = { reported: 0, fixed: 0, resolved: 0, up: 0, down: 0 };
+  for (const c of comments) {
+    const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;
+    if (!mark) continue;
+    out.reported++;
+    if (mark.fixed) out.fixed++;
+    else if (settled.has(c.id)) out.resolved++;
+    out.up += c.reactions?.up ?? 0;
+    out.down += c.reactions?.down ?? 0;
   }
   return out;
 }

@@ -1,6 +1,7 @@
 import type { BudgetController } from "../budget/controller.ts";
 import type { FindingRecord, ReviewSnapshot, ReviewStatus, Severity } from "../contracts.ts";
 import type { Coverage, PipelineResult } from "../orchestrator/pipeline.ts";
+import type { Feedback } from "../github/metadata.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { Telemetry } from "./telemetry.ts";
 
@@ -32,6 +33,8 @@ export interface ReviewReport {
     fixed: number;
     bySeverity: Record<Severity, number>;
   } | null;
+  /** What people did with the comments of earlier reviews of this pull request. */
+  feedback: Feedback | null;
   budget: BudgetController["state"] | null;
   models: Telemetry["models"];
   metrics: Record<string, number>;
@@ -45,6 +48,7 @@ export function buildReport(
   telemetry: Telemetry,
   snapshot: ReviewSnapshot | null = null,
   result: PipelineResult | null = null,
+  feedback: Feedback | null = null,
 ): ReviewReport {
   const durationMs = Date.now() - telemetry.startedAt;
   const costMicros = (result?.budget.spentMicros ?? 0) - telemetry.subscriptionMicros;
@@ -77,6 +81,7 @@ export function buildReport(
         low: result.publish.filter((f) => f.finalSeverity === "low").length,
       },
     },
+    feedback,
     budget: result?.budget ?? null,
     models: telemetry.models,
     metrics: {
@@ -86,6 +91,16 @@ export function buildReport(
       review_duration_seconds: durationMs / 1000,
       review_llm_cost_usd_total: costMicros / 1_000_000,
       ...(published > 0 ? { review_cost_per_published_finding: costMicros / 1_000_000 / published } : {}),
+      // Totals for the pull request so far, not for this run, so they are gauges.
+      ...(feedback && feedback.reported > 0
+        ? {
+            review_comments_reported: feedback.reported,
+            review_comments_fixed: feedback.fixed,
+            review_comments_resolved: feedback.resolved,
+            review_comments_thumbs_up: feedback.up,
+            review_comments_thumbs_down: feedback.down,
+          }
+        : {}),
     },
     stages: telemetry.spans,
     records: result?.records ?? [],

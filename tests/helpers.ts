@@ -44,6 +44,8 @@ export class FakeGitHub implements GitHubPort {
   reviews = 0;
   /** Consumed one per createReview call. "lost" stores the review and then drops the connection. */
   failures: ("lost" | "down" | "invalid")[] = [];
+  /** GitHub refuses a whole review for one bad position. */
+  badLine: ((c: InlineComment) => boolean) | null = null;
   beforeSecondRead: (() => void) | null = null;
   private reads = 0;
   private nextId = 1;
@@ -62,7 +64,7 @@ export class FakeGitHub implements GitHubPort {
   issueComments = async () => [...this.comments];
   async createReview(_sha: string, _body: string, comments: InlineComment[]) {
     const failure = this.failures.shift();
-    if (failure === "invalid") throw new GitHubError("unprocessable", "rejected", 422);
+    if (failure === "invalid" || (this.badLine && comments.some(this.badLine))) throw new GitHubError("unprocessable", "rejected", 422);
     if (failure === "down") throw new GitHubError("bad gateway", "ambiguous", 502);
     this.reviews++;
     for (const c of comments) this.inline.push({ ...c, id: this.nextId++, author: BOT });
