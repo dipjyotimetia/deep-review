@@ -1,0 +1,40 @@
+tests/policy.test.ts
+  s_626d0dd9ad6866::t_b5442745db4b78 16-17,19,25-28,35-38,40-41,51-52
+  s_626d0dd9ad6866::t_ba859798ff7a81 67-70
+docs/subscriptions.md
+  s_626d0dd9ad6866::t_b5442745db4b78 13,70
+README.md
+  s_626d0dd9ad6866::t_b5442745db4b78 30,53,56,79,204-211
+  s_626d0dd9ad6866::t_e13e8dbd3d1e1d 203
+src/config/load.ts
+  s_626d0dd9ad6866::t_503d120905916e 9-12,23,30,115
+  s_626d0dd9ad6866::t_ba859798ff7a81 95-97,114,123-125
+  s_626d0dd9ad6866::t_b5442745db4b78 16
+schemas/config.schema.json
+  s_626d0dd9ad6866::t_b5442745db4b78 373,379,392,398
+docs/architecture.md
+  s_626d0dd9ad6866::t_b5442745db4b78 59-61
+tests/review.test.ts
+  s_626d0dd9ad6866::t_65807b79011ad1 524-559
+  s_626d0dd9ad6866::t_6680c3ea019e1e 560
+  s_626d0dd9ad6866::t_a5465d31b18886 490
+src/config/schema.ts
+  s_626d0dd9ad6866::t_503d120905916e 132,140-141
+  s_626d0dd9ad6866::t_b5442745db4b78 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f9f241508b54771157fa6831e56e46b07b6b63c",
+  "prompts": {},
+  "sessions": {
+    "s_626d0dd9ad6866": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fc9b108-1588-49d5-9656-fcb531b2ec58",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
