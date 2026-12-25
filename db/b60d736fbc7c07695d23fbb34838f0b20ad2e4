@@ -1,0 +1,26 @@
+docs/architecture.md
+  s_626d0dd9ad6866::t_439b2c2b7cc1ce 39
+.github/workflows/release.yml
+  s_626d0dd9ad6866::t_7343dc27fd9db4 62
+  s_626d0dd9ad6866::t_439b2c2b7cc1ce 2-4,7,9-12,26,30-32,34-58,89,91,93-112
+CONTRIBUTING.md
+  s_626d0dd9ad6866::t_439b2c2b7cc1ce 5
+AGENTS.md
+  s_626d0dd9ad6866::t_439b2c2b7cc1ce 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dbb60d736fbc7c07695d23fbb34838f0b20ad2e4",
+  "prompts": {},
+  "sessions": {
+    "s_626d0dd9ad6866": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fc9b108-1588-49d5-9656-fcb531b2ec58",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
