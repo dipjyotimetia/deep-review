@@ -55610,6 +55610,8 @@ class GitError extends Error {
 var EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 var SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 var MAX_FILE_BYTES = 512 * 1024;
+var GONE = /not our ref|unadvertised object|couldn't find remote ref|no such remote ref/i;
+var FETCH_ATTEMPTS = 3;
 var MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 class GitRepo {
@@ -55654,11 +55656,15 @@ class GitRepo {
       return true;
     if (!this.temporary)
       return false;
-    try {
-      await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
-      return true;
-    } catch {
-      return false;
+    for (let attempt = 1;; attempt++) {
+      try {
+        await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
+        return true;
+      } catch (error) {
+        if (attempt >= FETCH_ATTEMPTS || this.signal?.aborted || GONE.test(error.message))
+          return false;
+        await Bun.sleep(500 * 2 ** attempt);
+      }
     }
   }
   async dispose() {
@@ -61478,7 +61484,7 @@ async function discover(args2) {
   const limit = features.judge ? Math.max(1, Math.floor(config.budget["max-model-calls"] * DISCOVERY_CALL_SHARE)) : config.budget["max-model-calls"];
   const allowed = calls.slice(0, limit);
   if (allowed.length < calls.length)
-    partial.add("the change is larger than the model call limit allows");
+    partial.add(`the change needs more model calls than budget.max-model-calls allows (${config.budget["max-model-calls"]})`);
   const reviewed = new Set(units.filter((u) => !pending.has(u.id)).map((u) => u.id));
   const unfinished = new Set(calls.slice(limit).flatMap((c) => c.pkg.units.map((u) => u.id)));
   let succeeded = 0;
@@ -121277,13 +121283,13 @@ function responses(comments, findings) {
 }
 
 // src/ranking/relocate.ts
-var GONE = -1000;
+var GONE2 = -1000;
 function newLineOf(line, file) {
   let shift = 0;
   for (const hunk of file.hunks) {
     const own = hunk.lines.find((l) => l.oldLine === line);
     if (own)
-      return own.newLine ?? GONE;
+      return own.newLine ?? GONE2;
     if (hunk.oldStart > line)
       break;
     shift += hunk.lines.reduce((n, l) => n + (l.type === "add" ? 1 : l.type === "del" ? -1 : 0), 0);
@@ -121303,7 +121309,7 @@ async function relocate(known, repo, headSha) {
     const files = diffs.get(k.head);
     const file = files?.find((f) => f.oldPath === k.path);
     if (!files)
-      out2.push({ ...k, line: GONE });
+      out2.push({ ...k, line: GONE2 });
     else if (file)
       out2.push({ ...k, path: file.newPath, line: newLineOf(k.line, file) });
     else
@@ -121440,7 +121446,7 @@ async function reviewPullRequest(options) {
       if (!await repo.tryFetch(sha))
         throw new Error(`Could not fetch commit ${sha.slice(0, 12)}`);
     }
-    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo);
+    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo, telemetry);
     timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 + settle - (Date.now() - telemetry.startedAt));
     const comments = await github.reviewComments();
     const known = knownFindings(comments, bot);
@@ -121551,11 +121557,19 @@ function whyNotReviewed(pr, config) {
   }
   return null;
 }
-async function resumeFrom(previous, now, config, repo) {
-  if (!previous || previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion)
+async function resumeFrom(previous, now, config, repo, telemetry) {
+  if (!previous)
     return null;
+  const startOver = (reason) => {
+    telemetry.log("info", "the review starts over", { reason });
+    return null;
+  };
+  if (previous.config !== now.configDigest)
+    return startOver("the settings or conventions changed");
+  if (previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion)
+    return startOver("the last review was made by another version");
   if (!await repo.tryFetch(previous.head))
-    return null;
+    return startOver("the commit of the last review could not be fetched");
   const { head, rejected = [] } = previous;
   if (config.review.mode !== "incremental" || previous.mergeBase !== now.mergeBaseSha)
     return { head, done: new Set, rejected };

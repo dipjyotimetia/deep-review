@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { symlink } from "node:fs/promises";
+import { rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ScriptedProvider, type ScriptedFinding } from "../src/evals/scripted.ts";
 import { parseConfig } from "../src/config/load.ts";
 import { loadCases, runCase, stability } from "../src/evals/harness.ts";
 import { RevalidationSchema, VerdictSchema } from "../src/contracts.ts";
 import { ProviderError, type ModelProvider } from "../src/models/provider.ts";
+import { GitRepo } from "../src/git/repo.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { responses } from "../src/github/replies.ts";
 import { renderSummary } from "../src/github/render.ts";
@@ -473,6 +474,23 @@ describe("judges", () => {
 });
 
 describe("carrying on", () => {
+  test("a dropped connection is not taken for a commit that is gone", async () => {
+    const remote = await TestRepo.create({ "a.txt": "1\n" });
+    cleanup.push(remote.dispose);
+    const first = await remote.git("rev-parse", "HEAD");
+    const second = await remote.commit({ "a.txt": "2\n" });
+    const repo = await GitRepo.fetchCommits(`file://${remote.path}`, [first], null);
+    cleanup.push(() => repo.dispose());
+    await rename(remote.path, `${remote.path}-away`);
+    const back = Bun.sleep(300).then(() => rename(`${remote.path}-away`, remote.path));
+    expect(await repo.tryFetch(second)).toBe(true);
+    await back;
+    // The remote answers this one, so asking again would only take time.
+    const started = Date.now();
+    expect(await repo.tryFetch("f".repeat(40))).toBe(false);
+    expect(Date.now() - started).toBeLessThan(900);
+  });
+
   const ROUTE = { "src/route.ts": `import { total } from "./total";\n\nexport const route = (app: any) => app.get("/total", (req: any) => total(req.query.price, 0));\n` };
   const failing = (inner: ScriptedProvider, when: (task: string) => boolean): (() => ModelProvider) => () => ({
     name: "failing",

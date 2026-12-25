@@ -133,7 +133,7 @@ export async function reviewPullRequest(options: ReviewOptions): Promise<ReviewO
     for (const sha of [mergeBaseSha, pr.headSha]) {
       if (!(await repo.tryFetch(sha))) throw new Error(`Could not fetch commit ${sha.slice(0, 12)}`);
     }
-    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo);
+    const resume = options.force ? null : await resumeFrom(previous?.state ?? null, snapshot, config, repo, telemetry);
     timer = setTimeout(() => deadline.abort(new Error("Review time limit reached")), config.budget["timeout-seconds"] * 1000 + settle - (Date.now() - telemetry.startedAt));
 
     const comments = await github.reviewComments();
@@ -259,9 +259,15 @@ function whyNotReviewed(pr: PullRequest, config: Config): string | null {
  * Where to go on. With other settings, or after a rebase, nobody vouches for what was reviewed before. What the
  * judge turned down is still worth knowing then, because it is only used for code that has not changed.
  */
-async function resumeFrom(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo): Promise<Resume | null> {
-  if (!previous || previous.config !== now.configDigest || previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion) return null;
-  if (!(await repo.tryFetch(previous.head))) return null;
+async function resumeFrom(previous: SummaryState | null, now: ReviewSnapshot, config: Config, repo: GitRepo, telemetry: Telemetry): Promise<Resume | null> {
+  if (!previous) return null;
+  const startOver = (reason: string): null => {
+    telemetry.log("info", "the review starts over", { reason });
+    return null;
+  };
+  if (previous.config !== now.configDigest) return startOver("the settings or conventions changed");
+  if (previous.engine !== ENGINE_VERSION || previous.policy !== now.policyVersion) return startOver("the last review was made by another version");
+  if (!(await repo.tryFetch(previous.head))) return startOver("the commit of the last review could not be fetched");
   const { head, rejected = [] } = previous;
   if (config.review.mode !== "incremental" || previous.mergeBase !== now.mergeBaseSha) return { head, done: new Set(), rejected };
   // Without a list, everything was finished.

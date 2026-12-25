@@ -1381,6 +1381,8 @@ class GitError extends Error {
 var EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 var SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 var MAX_FILE_BYTES = 512 * 1024;
+var GONE = /not our ref|unadvertised object|couldn't find remote ref|no such remote ref/i;
+var FETCH_ATTEMPTS = 3;
 var MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 class GitRepo {
@@ -1425,11 +1427,15 @@ class GitRepo {
       return true;
     if (!this.temporary)
       return false;
-    try {
-      await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
-      return true;
-    } catch {
-      return false;
+    for (let attempt = 1;; attempt++) {
+      try {
+        await this.run(["fetch", "--quiet", "--depth=1", "--no-tags", "origin", sha]);
+        return true;
+      } catch (error) {
+        if (attempt >= FETCH_ATTEMPTS || this.signal?.aborted || GONE.test(error.message))
+          return false;
+        await Bun.sleep(500 * 2 ** attempt);
+      }
     }
   }
   async dispose() {
