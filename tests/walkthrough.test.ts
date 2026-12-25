@@ -164,7 +164,6 @@ test("the request matches GitHub's documentation, and a refusal is not repeated"
   expect(await client.putArtifact(ARTIFACT_NAME, "text", "c".repeat(40))).toBe(3);
   expect(seen).toEqual([{ method: "PUT", path: "/repos/o/r/pulls/7/artifacts/Deep%20Review%20Walkthrough", body: { type: "generic", body: "text", commit_oid: "c".repeat(40) } }]);
   status = 404;
-  expect(client.putArtifact(ARTIFACT_NAME, "text", "c".repeat(40))).rejects.toBeInstanceOf(GitHubError);
-  await Bun.sleep(50);
+  await expect(client.putArtifact(ARTIFACT_NAME, "text", "c".repeat(40))).rejects.toBeInstanceOf(GitHubError);
   expect(seen).toHaveLength(2);
 });

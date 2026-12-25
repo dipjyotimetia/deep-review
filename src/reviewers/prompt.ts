@@ -41,7 +41,8 @@ export class EvidenceRenderer {
     const sign = e.revision === "head" ? "+" : "-";
     const lines = this.store
       .display(e.content)
-      .replace(/<(\/?)evidence/gi, "<$1 evidence")
+      // Source must not end this item or begin another one. A type such as Partial<Evidence> does neither.
+      .replace(/<(\/(?=evidence)|(?=evidence(?:\s|$)))/gi, "<$1 ")
       .split("\n")
       .map((text, i) => {
         const n = e.startLine + i;

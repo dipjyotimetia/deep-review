@@ -57174,7 +57174,7 @@ class EvidenceRenderer {
   item(e) {
     const marked = (e.revision === "head" ? this.added : this.removed).get(e.path);
     const sign = e.revision === "head" ? "+" : "-";
-    const lines = this.store.display(e.content).replace(/<(\/?)evidence/gi, "<$1 evidence").split(`
+    const lines = this.store.display(e.content).replace(/<(\/(?=evidence)|(?=evidence(?:\s|$)))/gi, "<$1 ").split(`
 `).map((text, i2) => {
       const n = e.startLine + i2;
       return `${String(n).padStart(5)} ${marked?.has(n) ? sign : " "} | ${text}`;
