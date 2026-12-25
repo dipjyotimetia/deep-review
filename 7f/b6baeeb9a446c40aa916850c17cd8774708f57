@@ -1,0 +1,39 @@
+.github/ai-review.yml
+  s_626d0dd9ad6866::t_e5bec401f20c99 5-7
+docs/subscriptions.md
+  s_626d0dd9ad6866::t_e5bec401f20c99 70
+tests/policy.test.ts
+  s_626d0dd9ad6866::t_e5bec401f20c99 19,27,33-68
+src/models/catalog.ts
+  s_626d0dd9ad6866::t_363f2dea468cd6 45-55
+README.md
+  s_626d0dd9ad6866::t_e5bec401f20c99 53,71,73-75,79-82,203
+src/models/router.ts
+  s_626d0dd9ad6866::t_363f2dea468cd6 3
+src/config/schema.ts
+  s_626d0dd9ad6866::t_363f2dea468cd6 23-24
+docs/architecture.md
+  s_626d0dd9ad6866::t_e5bec401f20c99 59-62
+src/config/load.ts
+  s_626d0dd9ad6866::t_363f2dea468cd6 3,5,20,26-34,81-83,90-121,127-128,131
+.github/workflows/self-review.yml
+  s_626d0dd9ad6866::t_e5bec401f20c99 17,37-38
+src/budget/pricing.ts
+  s_626d0dd9ad6866::t_363f2dea468cd6 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7fb6baeeb9a446c40aa916850c17cd8774708f57",
+  "prompts": {},
+  "sessions": {
+    "s_626d0dd9ad6866": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fc9b108-1588-49d5-9656-fcb531b2ec58",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Dipjyoti Metia <dipjyotimetia@gmail.com>"
+    }
+  }
+}
