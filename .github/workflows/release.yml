@@ -63,4 +63,8 @@ jobs:
           git push origin "refs/tags/$TAG"
           gh release create "$TAG" --verify-tag --generate-notes \
             --notes "Pin it as \`uses: $GITHUB_REPOSITORY@$(git rev-parse HEAD) # $TAG\`" \
-            "deep-review-$TAG.tar.gz" SHA256SUMS sbom.spdx.json
+            "deep-review-$TAG.tar.gz" SHA256SUMS sbom.spdx.json || {
+            # Otherwise the next attempt would stop at the tag. GitHub refuses this when the release is out after all.
+            git push --delete origin "refs/tags/$TAG"
+            exit 1
+          }
