@@ -8,10 +8,19 @@ import { untrusted } from "../reviewers/prompt.ts";
 import { MAX_TEST_CHARS, type Plan } from "./contracts.ts";
 
 /** Asks for tests that show the worst findings. Nothing runs here: this job holds the credentials. */
-export async function writeTests(findings: ApprovedFinding[], evidenceOf: (f: ApprovedFinding) => Evidence[], gateway: ModelGateway, renderer: EvidenceRenderer, config: Config, tests: Plan["tests"]): Promise<void> {
+export async function writeTests(
+  findings: ApprovedFinding[],
+  evidenceOf: (f: ApprovedFinding) => Evidence[],
+  gateway: ModelGateway,
+  renderer: EvidenceRenderer,
+  config: Config,
+  tests: Plan["tests"],
+): Promise<void> {
   const { enabled, command, ...settings } = config.reproduction;
   if (!enabled) return;
-  const worst = findings.filter((f) => SEVERITY_RANK[f.finalSeverity] >= SEVERITY_RANK.high).slice(0, settings["max-findings"]);
+  const worst = findings
+    .filter((f) => SEVERITY_RANK[f.finalSeverity] >= SEVERITY_RANK.high)
+    .slice(0, settings["max-findings"]);
   for (const f of worst) {
     const path = settings["test-path"].replaceAll("{id}", f.fingerprint.slice(0, 8));
     const evidence = evidenceOf(f);
@@ -26,6 +35,7 @@ export async function writeTests(findings: ApprovedFinding[], evidenceOf: (f: Ap
       },
       "judgement",
     );
-    if (reply.possible && reply.test_code.trim() && reply.test_code.length <= MAX_TEST_CHARS) tests.push({ fingerprint: f.fingerprint, path, content: reply.test_code });
+    if (reply.possible && reply.test_code.trim() && reply.test_code.length <= MAX_TEST_CHARS)
+      tests.push({ fingerprint: f.fingerprint, path, content: reply.test_code });
   }
 }

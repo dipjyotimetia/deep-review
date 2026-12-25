@@ -45,8 +45,14 @@ export class GitRepo {
   }
 
   /** Bare, shallow and temporary. Holds only the trees the review needs. */
-  static async fetchCommits(remote: string, shas: string[], token: string | null, signal?: AbortSignal): Promise<GitRepo> {
-    for (const sha of shas) if (!SHA.test(sha)) throw new GitError("Refusing to fetch something that is not a commit SHA");
+  static async fetchCommits(
+    remote: string,
+    shas: string[],
+    token: string | null,
+    signal?: AbortSignal,
+  ): Promise<GitRepo> {
+    for (const sha of shas)
+      if (!SHA.test(sha)) throw new GitError("Refusing to fetch something that is not a commit SHA");
     const dir = await mkdtemp(join(tmpdir(), "deep-review-"));
     const auth = token ? `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` : null;
     const repo = new GitRepo(dir, true, auth, signal);
@@ -103,7 +109,17 @@ export class GitRepo {
   }
 
   diff(from: string, to: string): Promise<string> {
-    return this.run(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", from, to, "--"]);
+    return this.run([
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--find-renames",
+      "--unified=3",
+      from,
+      to,
+      "--",
+    ]);
   }
 
   /** Regular files only. Symlinks and submodules are left out. */
@@ -147,7 +163,7 @@ export class GitRepo {
       return entry && entry.size <= MAX_FILE_BYTES && !this.files.has(`${sha}:${path}`) ? [entry] : [];
     });
     // Batches stay well under the output limit.
-    for (let i = 0; i < wanted.length; ) {
+    for (let i = 0; i < wanted.length;) {
       const batch: TreeEntry[] = [];
       for (let bytes = 0; i < wanted.length && bytes + wanted[i]!.size < MAX_OUTPUT_BYTES / 4; i++) {
         batch.push(wanted[i]!);
@@ -216,7 +232,16 @@ export class GitRepo {
       GIT_ATTR_SOURCE: EMPTY_TREE,
       GIT_CONFIG_COUNT: String(settings.length),
     };
-    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "GIT_SSL_CAINFO"]) {
+    for (const name of [
+      "HTTPS_PROXY",
+      "https_proxy",
+      "HTTP_PROXY",
+      "http_proxy",
+      "NO_PROXY",
+      "no_proxy",
+      "SSL_CERT_FILE",
+      "GIT_SSL_CAINFO",
+    ]) {
       const value = process.env[name];
       if (value) env[name] = value;
     }
@@ -241,7 +266,9 @@ export class GitRepo {
       proc.exited,
     ]);
     if (!okCodes.includes(code)) {
-      throw new GitError(`git ${args[0]} failed (${code}): ${stderr.trim().slice(0, 500) || "output limit or cancellation"}`);
+      throw new GitError(
+        `git ${args[0]} failed (${code}): ${stderr.trim().slice(0, 500) || "output limit or cancellation"}`,
+      );
     }
     return Buffer.from(stdout);
   }

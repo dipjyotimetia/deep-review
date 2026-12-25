@@ -31,19 +31,32 @@ async function main(): Promise<void> {
   if (process.argv[2] === "confirm") {
     const results = await readJson(env("DEEP_REVIEW_RESULTS_PATH"), ResultsSchema, "results file");
     const github = new GitHubClient(token, repository, plan.pullRequest, env("GITHUB_API_URL") || undefined);
-    const { confirmed, reason } = await confirmFindings(github, plan, results, env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]");
+    const { confirmed, reason } = await confirmFindings(
+      github,
+      plan,
+      results,
+      env("DEEP_REVIEW_BOT_LOGIN") || "github-actions[bot]",
+    );
     core.setOutput("confirmed", confirmed);
     core.info(confirmed > 0 ? `Reproduced ${confirmed} finding(s)` : `Nothing to confirm: ${reason}`);
     return;
   }
 
   const cancel = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
-  const repo = await GitRepo.fetchCommits(`${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}.git`, [plan.baseSha, plan.headSha], token || null, cancel.signal);
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => cancel.abort(new Error("The workflow was cancelled")));
+  const repo = await GitRepo.fetchCommits(
+    `${env("GITHUB_SERVER_URL") || "https://github.com"}/${repository}.git`,
+    [plan.baseSha, plan.headSha],
+    token || null,
+    cancel.signal,
+  );
   // The tests can print anything, including text that the runner would take for a command.
   const quote = crypto.randomUUID();
   try {
-    const results = await runPlan(plan, repo, cancel.signal, (text) => process.stdout.write(`::stop-commands::${quote}\n${text}\n::${quote}::\n`));
+    const results = await runPlan(plan, repo, cancel.signal, (text) =>
+      process.stdout.write(`::stop-commands::${quote}\n${text}\n::${quote}::\n`),
+    );
     const path = join(env("RUNNER_TEMP") || ".", "deep-review-results.json");
     await Bun.write(path, JSON.stringify(results));
     core.setOutput("results-path", path);

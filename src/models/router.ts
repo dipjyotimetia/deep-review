@@ -34,7 +34,8 @@ export class ProviderRouter implements ModelProvider {
     const prices = new PriceTable(config.models.pricing);
     for (const role of ROLES) {
       const { provider, model } = config.models[role];
-      if (!isSubscription(provider) && !prices.has(model)) throw new ConfigError(`No price is known for model "${model}". Add it under models.pricing`);
+      if (!isSubscription(provider) && !prices.has(model))
+        throw new ConfigError(`No price is known for model "${model}". Add it under models.pricing`);
     }
     const missing: string[] = [];
     for (const id of providersOf(config)) {
@@ -73,11 +74,15 @@ function create(id: ProviderId, config: Config, { keys, baseUrls }: Credentials)
       return keys.gemini ? new GeminiProvider(keys.gemini, baseUrls?.gemini) : null;
     case "openai-compatible":
       // A server on the same machine may not need a key.
-      return new OpenAICompatibleProvider(keys["openai-compatible"] ?? "", baseUrls?.["openai-compatible"] ?? config.models["base-url"]!);
+      return new OpenAICompatibleProvider(
+        keys["openai-compatible"] ?? "",
+        baseUrls?.["openai-compatible"] ?? config.models["base-url"]!,
+      );
     case "claude-code":
     case "codex":
     case "copilot":
-      if (!cliInstalled(id)) throw new ConfigError(`The provider "${id}" needs the "${cliCommand(id)}" command, which is not installed`);
+      if (!cliInstalled(id))
+        throw new ConfigError(`The provider "${id}" needs the "${cliCommand(id)}" command, which is not installed`);
       return new CliProvider(id);
   }
 }

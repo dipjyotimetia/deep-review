@@ -79,4 +79,5 @@ const HEADER_CHARS = 140;
 const LINE_NUMBER_CHARS = 10;
 
 /** An item as a model sees it, with its header and line numbers. For one short line they are most of it. */
-export const evidenceTokens = ({ content }: Evidence): number => Math.ceil((content.length + HEADER_CHARS + LINE_NUMBER_CHARS * content.split("\n").length) / 2.8);
+export const evidenceTokens = ({ content }: Evidence): number =>
+  Math.ceil((content.length + HEADER_CHARS + LINE_NUMBER_CHARS * content.split("\n").length) / 2.8);

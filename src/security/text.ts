@@ -18,7 +18,8 @@ const SECRETS: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,
   /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s:@/]+:[^\s@/]+@/g,
 ];
-const ASSIGNED_SECRET = /((?:password|passwd|secret|api_?key|access_?token|auth_?token|private_?key)["']?\s*[:=]\s*["'])([^"'\s]{8,})(["'])/gi;
+const ASSIGNED_SECRET =
+  /((?:password|passwd|secret|api_?key|access_?token|auth_?token|private_?key)["']?\s*[:=]\s*["'])([^"'\s]{8,})(["'])/gi;
 
 /** Keeps the number of lines, so that line numbers stay right. */
 export function redactSecrets(text: string): string {
@@ -77,7 +78,15 @@ export const safeInline = (text: string, maxLength = 160): string =>
 
 /** For the inside of a diagram, where quotes, brackets and semicolons are syntax. */
 export const safeLabel = (text: string): string =>
-  redactSecrets(revealInvisible(text)).replace(/[^\p{L}\p{N} ._/$-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
+  redactSecrets(revealInvisible(text))
+    .replace(/[^\p{L}\p{N} ._/$-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60)
+    .trim();
 
 /** A path is the author's choice of characters, so it cannot be trusted inside Markdown either. */
-export const safeCode = (text: string): string => `\`${revealInvisible(text).replace(/[`\n\r<>]/g, "\u25A1").slice(0, 300)}\``;
+export const safeCode = (text: string): string =>
+  `\`${revealInvisible(text)
+    .replace(/[`\n\r<>]/g, "\u25A1")
+    .slice(0, 300)}\``;

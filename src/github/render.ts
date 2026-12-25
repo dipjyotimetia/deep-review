@@ -16,7 +16,14 @@ export function renderFinding(f: ApprovedFinding, evidence: EvidenceStoreView, h
     .filter((e) => e !== null)
     .slice(0, 6)
     .map((e) => `- ${safeCode(`${e.path}:${e.lines}`)}${e.revision === "base" ? " (before this change)" : ""}`);
-  const how = f.evidenceLevel === "E4" ? "Proven by a static rule" : f.judgements < 2 ? "Independently checked" : new Set(f.judges).size > 1 ? "Checked by two models" : "Checked twice by the same model";
+  const how =
+    f.evidenceLevel === "E4"
+      ? "Proven by a static rule"
+      : f.judgements < 2
+        ? "Independently checked"
+        : new Set(f.judges).size > 1
+          ? "Checked by two models"
+          : "Checked twice by the same model";
   return [
     `**${LABEL[f.finalSeverity]}: ${safeInline(f.title)}**`,
     safeMarkdown(f.claim),
@@ -40,9 +47,17 @@ const STATUS_TEXT = {
 const MAX_LISTED = 20;
 /** GitHub refuses comments of more than 65,536 characters. */
 const MAX_COMMENT = 60_000;
-const listed = (f: ApprovedFinding): string => `- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`;
+const listed = (f: ApprovedFinding): string =>
+  `- **${LABEL[f.finalSeverity]}: ${safeInline(f.title)}** (${safeCode(`${f.anchor.path}:${f.anchor.line}`)}) ${safeInline(f.claim, 500)}`;
 
-export function renderSummary(report: ReviewReport, state: SummaryState | null, unattached: ApprovedFinding[] = [], overflow: ApprovedFinding[] = [], learned: Lesson[] = [], walkthroughUrl: string | null = null): string {
+export function renderSummary(
+  report: ReviewReport,
+  state: SummaryState | null,
+  unattached: ApprovedFinding[] = [],
+  overflow: ApprovedFinding[] = [],
+  learned: Lesson[] = [],
+  walkthroughUrl: string | null = null,
+): string {
   const { coverage: c, findings } = report;
   const lines: string[] = [`### Deep Review: ${STATUS_TEXT[report.status]}`, ""];
   if (report.statusReasons.length > 0) {
@@ -50,17 +65,39 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
   }
   if (findings) {
     const total = SEVERITIES.reduce((n, s) => n + findings.bySeverity[s], 0);
-    if (total === 0) lines.push(report.status === "complete" ? "No new verified findings." : "No new verified findings in the part that was reviewed.", "");
+    if (total === 0)
+      lines.push(
+        report.status === "complete"
+          ? "No new verified findings."
+          : "No new verified findings in the part that was reviewed.",
+        "",
+      );
     else {
-      lines.push(`| ${SEVERITIES.map((s) => LABEL[s]).join(" | ")} |`, "|---|---|---|---|", `| ${SEVERITIES.map((s) => findings.bySeverity[s]).join(" | ")} |`, "");
+      lines.push(
+        `| ${SEVERITIES.map((s) => LABEL[s]).join(" | ")} |`,
+        "|---|---|---|---|",
+        `| ${SEVERITIES.map((s) => findings.bySeverity[s]).join(" | ")} |`,
+        "",
+      );
     }
-    if (findings.alreadyReported > 0) lines.push(`${findings.alreadyReported} finding(s) already have a comment from an earlier review.`, "");
+    if (findings.alreadyReported > 0)
+      lines.push(`${findings.alreadyReported} finding(s) already have a comment from an earlier review.`, "");
     if (findings.fixed > 0) lines.push(`${findings.fixed} earlier finding(s) fixed since they were reported.`, "");
-    if (findings.closedByReply > 0) lines.push(`${findings.closedByReply} earlier finding(s) closed after a reply.`, "");
+    if (findings.closedByReply > 0)
+      lines.push(`${findings.closedByReply} earlier finding(s) closed after a reply.`, "");
     if (findings.overflow > 0) {
       const count = `${findings.overflow} more verified finding(s) went over the comment limit.`;
       if (overflow.length === 0) lines.push(count, "");
-      else lines.push(`<details><summary>${count}</summary>`, "", ...overflow.slice(0, MAX_LISTED).map(listed), ...(overflow.length > MAX_LISTED ? [`- and ${overflow.length - MAX_LISTED} more in the report`] : []), "", "</details>", "");
+      else
+        lines.push(
+          `<details><summary>${count}</summary>`,
+          "",
+          ...overflow.slice(0, MAX_LISTED).map(listed),
+          ...(overflow.length > MAX_LISTED ? [`- and ${overflow.length - MAX_LISTED} more in the report`] : []),
+          "",
+          "</details>",
+          "",
+        );
     }
   }
   if (walkthroughUrl) lines.push(`New to this change? Start with the [walkthrough](${walkthroughUrl}).`, "");
@@ -86,21 +123,37 @@ export function renderSummary(report: ReviewReport, state: SummaryState | null, 
       report.subscriptionMicros > 0 ? `plan usage worth ${usd(report.subscriptionMicros)} at API prices` : "",
       `${Math.round(report.durationMs / 1000)}s`,
     ];
-    lines.push(`<sub>${facts.filter(Boolean).join(" · ")}. A clean result does not guarantee that there are no defects.</sub>`);
+    lines.push(
+      `<sub>${facts.filter(Boolean).join(" · ")}. A clean result does not guarantee that there are no defects.</sub>`,
+    );
   }
   if (!state) return lines.join("\n");
   const text = [...lines, "", summaryMark(state)].join("\n");
   // Without the details, the next review starts over. That costs money, but a missing summary would too.
-  return text.length <= MAX_COMMENT ? text : [...lines, "", summaryMark({ ...state, done: "", rejected: [] })].join("\n");
+  return text.length <= MAX_COMMENT
+    ? text
+    : [...lines, "", summaryMark({ ...state, done: "", rejected: [] })].join("\n");
 }
 
 /** Nobody should take a clean review for a clean bill for files that it never opened. */
 function unread(skipped: SkippedFile[]): string[] {
-  const list = (files: SkippedFile[]) => [...files.slice(0, MAX_LISTED).map((f) => `- ${safeCode(f.path)}: ${f.reason}`), ...(files.length > MAX_LISTED ? [`- and ${files.length - MAX_LISTED} more in the report`] : [])];
+  const list = (files: SkippedFile[]) => [
+    ...files.slice(0, MAX_LISTED).map((f) => `- ${safeCode(f.path)}: ${f.reason}`),
+    ...(files.length > MAX_LISTED ? [`- and ${files.length - MAX_LISTED} more in the report`] : []),
+  ];
   const check = skipped.filter((f) => f.check);
   const rest = skipped.filter((f) => !f.check);
   return [
     ...(check.length > 0 ? ["**Not reviewed, please look at these yourself:**", "", ...list(check), ""] : []),
-    ...(rest.length > 0 ? [`<details><summary>${rest.length} other changed file(s) were not reviewed</summary>`, "", ...list(rest), "", "</details>", ""] : []),
+    ...(rest.length > 0
+      ? [
+          `<details><summary>${rest.length} other changed file(s) were not reviewed</summary>`,
+          "",
+          ...list(rest),
+          "",
+          "</details>",
+          "",
+        ]
+      : []),
   ];
 }

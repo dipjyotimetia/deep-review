@@ -83,7 +83,8 @@ function pickJudges(merged: Json, withKey: readonly ProviderId[]): Json {
   const primary = PROVIDERS.find((p) => p === (models.provider ?? "anthropic"));
   const pick = primary && crossVendor(primary, withKey);
   if (!pick) return merged;
-  const untouched = (role: unknown) => role === undefined || (isObject(role) && role.provider === undefined && role.model === undefined);
+  const untouched = (role: unknown) =>
+    role === undefined || (isObject(role) && role.provider === undefined && role.model === undefined);
   // A judge that somebody chose may already be from the vendor that would be picked for the second opinion.
   if (!untouched(models.judge)) return merged;
   const chosen: Json = { judge: { provider: pick.judge } };

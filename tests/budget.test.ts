@@ -3,7 +3,14 @@ import { BudgetController, BudgetExhausted, type Reservation } from "../src/budg
 import { PriceTable } from "../src/budget/pricing.ts";
 
 const controller = (over = {}) =>
-  new BudgetController({ maxCostMicros: 1000, discoveryCostMicros: 600, maxModelCalls: 100, maxEscalations: 1, maxConcurrentCalls: 10, ...over });
+  new BudgetController({
+    maxCostMicros: 1000,
+    discoveryCostMicros: 600,
+    maxModelCalls: 100,
+    maxEscalations: 1,
+    maxConcurrentCalls: 10,
+    ...over,
+  });
 
 describe("budget", () => {
   test("never holds more than the limit, whatever the order of events", async () => {

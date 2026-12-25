@@ -56,7 +56,10 @@ async function isGenerated(file: FileDiff, { repo, snapshot }: CoverageInput): P
 const SHIPPED = /(^|\/)(vendor|node_modules|dist|build|out|third_party)\/|\.min\.js$/;
 /** A lockfile, and the files next to it that explain why it changed. */
 const LOCKS: [lock: RegExp, manifest: RegExp][] = [
-  [/(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/, /(^|\/)(package\.json|pnpm-workspace\.yaml)$/],
+  [
+    /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/,
+    /(^|\/)(package\.json|pnpm-workspace\.yaml)$/,
+  ],
   [/(^|\/)go\.sum$/, /(^|\/)go\.mod$/],
   [/(^|\/)Cargo\.lock$/, /(^|\/)Cargo\.toml$/],
   [/(^|\/)(poetry|uv|pdm)\.lock$/, /(^|\/)pyproject\.toml$/],
@@ -69,7 +72,8 @@ function whyExcluded(file: FileDiff, all: FileDiff[]): Omit<SkippedFile, "path">
   const plain = { reason: "left out by the configuration", check: false };
   if (file.status === "deleted") return plain;
   const lock = LOCKS.find(([pattern]) => pattern.test(file.newPath));
-  if (lock && !all.some((f) => lock[1].test(f.newPath))) return { reason: "lockfile changed without its manifest", check: true };
+  if (lock && !all.some((f) => lock[1].test(f.newPath)))
+    return { reason: "lockfile changed without its manifest", check: true };
   if (SHIPPED.test(file.newPath)) return { reason: "build output or a copy of other code", check: true };
   return plain;
 }
@@ -80,18 +84,27 @@ function whyUnreadable(file: FileDiff, inTree: boolean): Omit<SkippedFile, "path
   if (file.hunks.length === 0) return file.modeChanged ? { reason: "only the file mode changed", check: false } : null;
   if (inTree) return null;
   const submodule = file.hunks[0]!.lines.some((l) => /^Subproject commit [0-9a-f]{40}/.test(l.text));
-  return submodule ? { reason: "submodule points at another commit", check: true } : { reason: "symbolic link", check: true };
+  return submodule
+    ? { reason: "submodule points at another commit", check: true }
+    : { reason: "symbolic link", check: true };
 }
 
 /** Everything that changed is either in the result or in `coverage.skipped`. Only pure renames are in neither. */
-export async function eligibleFiles(all: FileDiff[], input: CoverageInput, coverage: Coverage, partial: Set<string>): Promise<FileDiff[]> {
+export async function eligibleFiles(
+  all: FileDiff[],
+  input: CoverageInput,
+  coverage: Coverage,
+  partial: Set<string>,
+): Promise<FileDiff[]> {
   const { repo, snapshot } = input;
   const excluded = excludes(input.config);
   const out: FileDiff[] = [];
   for (const file of all) {
     const skip = (why: Omit<SkippedFile, "path">) => coverage.skipped.push({ path: file.newPath, ...why });
     const deleted = file.status === "deleted";
-    const entry = (await repo.tree(deleted ? snapshot.mergeBaseSha : snapshot.headSha)).get(deleted ? file.oldPath : file.newPath);
+    const entry = (await repo.tree(deleted ? snapshot.mergeBaseSha : snapshot.headSha)).get(
+      deleted ? file.oldPath : file.newPath,
+    );
     const unreadable = whyUnreadable(file, entry !== undefined);
     if (excluded(file.newPath)) {
       coverage.filesExcluded++;
@@ -125,7 +138,16 @@ export interface Work {
 export async function classify(files: FileDiff[], input: CoverageInput, coverage: Coverage): Promise<Work> {
   const { repo, snapshot, resume } = input;
   const found: Omit<ChangeUnit, "id">[] = [];
-  await Promise.all([repo.preload(snapshot.headSha, files.map((f) => f.newPath)), repo.preload(snapshot.mergeBaseSha, files.map((f) => f.oldPath))]);
+  await Promise.all([
+    repo.preload(
+      snapshot.headSha,
+      files.map((f) => f.newPath),
+    ),
+    repo.preload(
+      snapshot.mergeBaseSha,
+      files.map((f) => f.oldPath),
+    ),
+  ]);
   for (const file of files) found.push(...(await buildUnits(file, repo, snapshot.mergeBaseSha, snapshot.headSha)));
 
   let untouched = new Set<string>();
@@ -134,23 +156,32 @@ export async function classify(files: FileDiff[], input: CoverageInput, coverage
     const recent: Omit<ChangeUnit, "id">[] = [];
     if (resume.head !== snapshot.headSha) {
       for (const file of parseDiff(await repo.diff(resume.head, snapshot.headSha))) {
-        if (!file.binary && file.hunks.length > 0) recent.push(...(await buildUnits(file, repo, resume.head, snapshot.headSha)));
+        if (!file.binary && file.hunks.length > 0)
+          recent.push(...(await buildUnits(file, repo, resume.head, snapshot.headSha)));
       }
     }
     const touched = new Set(recent.map((u) => `${u.path}\0${u.symbol}`));
     const names = new Set(recent.map((u) => u.symbol.split(".").at(-1)!).filter(Boolean));
     // A unit is reviewed again when it changed, or when something it uses did.
-    untouched = new Set(found.filter((u) => !touched.has(`${u.path}\0${u.symbol}`) && !u.dependencies.some((d) => names.has(d))).map((u) => u.key));
+    untouched = new Set(
+      found
+        .filter((u) => !touched.has(`${u.path}\0${u.symbol}`) && !u.dependencies.some((d) => names.has(d)))
+        .map((u) => u.key),
+    );
     const { done } = resume;
     kept = found.filter((u) => !untouched.has(u.key) || (done !== "all" && !done.has(u.key)));
     coverage.unitsUnchangedSinceLastReview = found.length - kept.length;
   }
   coverage.unitsEligible = kept.length;
   const again = new Set(kept);
-  const numbered = (list: typeof found, prefix: "U" | "C"): ChangeUnit[] => list.map((u, i) => ({ ...u, id: `${prefix}-${String(i + 1).padStart(3, "0")}` }));
+  const numbered = (list: typeof found, prefix: "U" | "C"): ChangeUnit[] =>
+    list.map((u, i) => ({ ...u, id: `${prefix}-${String(i + 1).padStart(3, "0")}` }));
   return {
     units: numbered(kept, "U"),
-    carried: numbered(found.filter((u) => !again.has(u)), "C"),
+    carried: numbered(
+      found.filter((u) => !again.has(u)),
+      "C",
+    ),
     untouched,
   };
 }

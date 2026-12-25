@@ -1,0 +1,27 @@
+[lint]
+typeAware = true
+# Generated, bundled or read by tests line by line.
+ignorePatterns = ["dist/", "evals/cases/"]
+
+[lint.rules]
+"eqeqeq" = "error"
+"@typescript-eslint/consistent-type-imports" = "error"
+"@typescript-eslint/switch-exhaustiveness-check" = ["error", { considerDefaultExhaustiveForUnions = true }]
+# Providers and test doubles implement asynchronous interfaces without always having to wait.
+"@typescript-eslint/require-await" = "off"
+
+# Tests look into JSON that other programs wrote.
+[[lint.overrides]]
+files = ["tests/**"]
+[lint.overrides.rules]
+"@typescript-eslint/no-explicit-any" = "off"
+"@typescript-eslint/no-unsafe-argument" = "off"
+"@typescript-eslint/no-unsafe-assignment" = "off"
+"@typescript-eslint/no-unsafe-call" = "off"
+"@typescript-eslint/no-unsafe-member-access" = "off"
+"@typescript-eslint/no-unsafe-return" = "off"
+
+[fmt]
+printWidth = 120
+# Prompts and rules are sent to models as they are, and the cases' line numbers matter.
+ignorePatterns = [".claude/", "dist/", "schemas/", "evals/cases/", "prompts/", "rules/", "*.md"]

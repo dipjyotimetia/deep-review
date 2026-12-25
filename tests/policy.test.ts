@@ -19,7 +19,14 @@ describe("configuration", () => {
     expect([c.budget["max-cost-usd"], c.budget["max-model-calls"]]).toEqual([0.2, 80]);
     expect(parseConfig("budget: {max-cost-usd: 0.2}", { maxCostUsd: 0.01 }).budget["max-cost-usd"]).toBe(0.01);
   });
-  test.each(["budget: {max-cost: 1}", "review: {profile: turbo}", "- a", "a: [", "budget: {max-cost-usd: -1}", "security: {execute-pr-code: true}"])("rejects %s", (yaml) => {
+  test.each([
+    "budget: {max-cost: 1}",
+    "review: {profile: turbo}",
+    "- a",
+    "a: [",
+    "budget: {max-cost-usd: -1}",
+    "security: {execute-pr-code: true}",
+  ])("rejects %s", (yaml) => {
     expect(() => parseConfig(yaml)).toThrow();
   });
   test("the digest follows meaning, not key order, and includes the rules", () => {
@@ -43,15 +50,35 @@ describe("publication policy", () => {
     ["score", { verified_severity: "low" as const }],
     ["judge", { verdict: "abstain" as const }],
   ])("gate %s holds whatever the other scores are", (gate, over) => {
-    const perfect = { technical_correctness: 100, evidence_sufficiency: 100, actionability: 100, regression_relevance: 100 };
-    expect(applyPolicy(finding({ verdict: verdict({ ...perfect, ...over }) }), config)).toMatchObject({ ok: false, gate });
+    const perfect = {
+      technical_correctness: 100,
+      evidence_sufficiency: 100,
+      actionability: 100,
+      regression_relevance: 100,
+    };
+    expect(applyPolicy(finding({ verdict: verdict({ ...perfect, ...over }) }), config)).toMatchObject({
+      ok: false,
+      gate,
+    });
   });
   test("nothing below E3 and nothing without a judge", () => {
     expect(applyPolicy(finding({ evidenceLevel: "E2" }), config)).toMatchObject({ ok: false, gate: "evidence-level" });
     expect(applyPolicy(finding({ judgements: 0 }), config)).toMatchObject({ ok: false, gate: "judge" });
   });
   test("the quality score uses the published weights", () => {
-    expect(qualityScore(finding({ verdict: verdict({ evidence_sufficiency: 95, technical_correctness: 95, regression_relevance: 100, actionability: 90, verified_severity: "high" }) }))).toBe(93.3);
+    expect(
+      qualityScore(
+        finding({
+          verdict: verdict({
+            evidence_sufficiency: 95,
+            technical_correctness: 95,
+            regression_relevance: 100,
+            actionability: 90,
+            verified_severity: "high",
+          }),
+        }),
+      ),
+    ).toBe(93.3);
   });
   test("limits per file and per review, except for critical findings", () => {
     const many = Array.from({ length: 6 }, (_, i) => finding({ id: `F-${i}` }));
@@ -69,7 +96,17 @@ describe("publication policy", () => {
 
 describe("duplicates", () => {
   const at = (line: number, title: string, claim: string, over = {}) =>
-    issueOf(finding({ title, claim, rootCause: claim, anchor: { path: "pay.go", line, side: "RIGHT", text: "" }, symbol: "Pay", category: "reliability", ...over }));
+    issueOf(
+      finding({
+        title,
+        claim,
+        rootCause: claim,
+        anchor: { path: "pay.go", line, side: "RIGHT", text: "" },
+        symbol: "Pay",
+        category: "reliability",
+        ...over,
+      }),
+    );
   test("different wordings of one root cause are one issue", () => {
     const a = at(12, "Retry can duplicate payment", "The retry submits the payment again without the idempotency key.");
     const b = at(12, "Missing idempotency key", "The payment has no idempotency key.");
@@ -77,7 +114,12 @@ describe("duplicates", () => {
     expect(cluster([a, b, c], (x) => x)).toHaveLength(1);
   });
   test("different defects in one function stay apart", () => {
-    expect(sameIssue(at(12, "Missing idempotency key", "The payment has no idempotency key."), at(30, "Response body leaks", "The response body is never closed."))).toBe(false);
+    expect(
+      sameIssue(
+        at(12, "Missing idempotency key", "The payment has no idempotency key."),
+        at(30, "Response body leaks", "The response body is never closed."),
+      ),
+    ).toBe(false);
   });
   test("the fingerprint ignores line numbers, indentation and wording", () => {
     const f = { origin: "llm", category: "correctness" as const, path: "a", symbol: "s", anchorText: "  return x" };
@@ -89,17 +131,38 @@ describe("duplicates", () => {
     const ids = (r: { kept: { id: string }[] }) => r.kept.map((f) => f.id);
     expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "C"], duplicates: [] }))).toEqual(["C", "B", "A"]);
     expect(ids(applyRerank([c, a, b], { ordered_ids: ["B", "A", "X"], duplicates: [] }))).toEqual(["C", "A", "B"]);
-    expect(ids(applyRerank([c, a, b], { ordered_ids: ["C", "A", "B"], duplicates: [{ id: "C", duplicate_of: "A" }, { id: "B", duplicate_of: "A" }, { id: "A", duplicate_of: "B" }] }))).toEqual(["C", "A"]);
+    expect(
+      ids(
+        applyRerank([c, a, b], {
+          ordered_ids: ["C", "A", "B"],
+          duplicates: [
+            { id: "C", duplicate_of: "A" },
+            { id: "B", duplicate_of: "A" },
+            { id: "A", duplicate_of: "B" },
+          ],
+        }),
+      ),
+    ).toEqual(["C", "A"]);
   });
 });
 
 describe("untrusted text in comments", () => {
   test("no HTML, links, images, mentions or issue references", () => {
-    const out = safeMarkdown("<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test");
+    const out = safeMarkdown(
+      "<img src=x onerror=1> [click](https://evil.test) ![p](http://t.test/a.png) @org/team fixes #12 www.evil.test",
+    );
     expect(out).not.toMatch(/<|https?:|www\.|@org|#12|\]\(/);
   });
   test("no link gets through as a definition or inside another one", () => {
-    for (const s of ["[x]: //evil.test\n\n[x]", "> [x]: //evil.test\n\n[x]", "[`x`]: //evil.test\n\n[`x`]", "[a[b]](//evil.test)", "[a [b] c](//evil.test)", "[a\\]b](//evil.test)", "![a[b]](//evil.test)"]) {
+    for (const s of [
+      "[x]: //evil.test\n\n[x]",
+      "> [x]: //evil.test\n\n[x]",
+      "[`x`]: //evil.test\n\n[`x`]",
+      "[a[b]](//evil.test)",
+      "[a [b] c](//evil.test)",
+      "[a\\]b](//evil.test)",
+      "![a[b]](//evil.test)",
+    ]) {
       expect(Bun.markdown.html(safeMarkdown(s))).not.toMatch(/<a |<img/);
     }
   });

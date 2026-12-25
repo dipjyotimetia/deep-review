@@ -54,7 +54,10 @@ export class Retriever {
     private readonly store: EvidenceStore,
     private readonly config: Config["context"],
     /** Files that searches should prefer when the repository is too big to index, and files to leave out. */
-    private readonly scope: { near: string[]; excluded: (path: string) => boolean } = { near: [], excluded: () => false },
+    private readonly scope: { near: string[]; excluded: (path: string) => boolean } = {
+      near: [],
+      excluded: () => false,
+    },
   ) {}
 
   /** The smallest set of code that could establish or disprove a defect in this unit. */
@@ -90,7 +93,10 @@ export class Retriever {
 
   /** Targeted search for definitions that could confirm or contradict one finding. */
   async lookup(names: string[], exclude: ReadonlySet<string>, maxTokens = 4000): Promise<Evidence[]> {
-    const wanted = [...new Set(names.flatMap((n) => n.split(/[^\p{L}\p{N}_$]+/u)).filter((n) => n.length > 1))].slice(0, 12);
+    const wanted = [...new Set(names.flatMap((n) => n.split(/[^\p{L}\p{N}_$]+/u)).filter((n) => n.length > 1))].slice(
+      0,
+      12,
+    );
     const out: Evidence[] = [];
     let budget = maxTokens;
     for (const chunk of await this.definitions(wanted, 1)) {
@@ -115,13 +121,19 @@ export class Retriever {
    * Reads what a judge asked for. Everything comes from the two commits of this review, and what is not there is
    * returned, so that the judge can be told.
    */
-  async answer(lookups: Lookup[], exclude: ReadonlySet<string>, maxTokens = 4000): Promise<{ found: Evidence[]; missing: Lookup[] }> {
+  async answer(
+    lookups: Lookup[],
+    exclude: ReadonlySet<string>,
+    maxTokens = 4000,
+  ): Promise<{ found: Evidence[]; missing: Lookup[] }> {
     const found: Evidence[] = [];
     const missing: Lookup[] = [];
     let budget = maxTokens;
     for (const lookup of lookups.slice(0, MAX_LOOKUPS)) {
       let any = false;
-      for (const place of (await this.places(lookup)).filter((p) => !this.scope.excluded(p.path)).slice(0, MAX_ANSWERS)) {
+      for (const place of (await this.places(lookup))
+        .filter((p) => !this.scope.excluded(p.path))
+        .slice(0, MAX_ANSWERS)) {
         const evidence = await this.store.add(place);
         if (!evidence) continue;
         any = true;
@@ -142,25 +154,57 @@ export class Retriever {
     if (lines && kind !== "text") {
       const start = Number(lines[2]);
       const end = Math.min(Number(lines[3] ?? start), start + MAX_ASKED_LINES - 1);
-      return end < start ? [] : [{ kind: kind === "base" ? "base" : "text", path: lines[1]!, revision, startLine: start, endLine: end, symbol: "" }];
+      return end < start
+        ? []
+        : [
+            {
+              kind: kind === "base" ? "base" : "text",
+              path: lines[1]!,
+              revision,
+              startLine: start,
+              endLine: end,
+              symbol: "",
+            },
+          ];
     }
     if (kind === "text") return this.around(await this.repo.grepText(this.store.shas.head, target.trim()), "text", "");
-    const name = target.split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).at(-1);
+    const name = target
+      .split(/[^\p{L}\p{N}_$]+/u)
+      .filter(Boolean)
+      .at(-1);
     if (!name) return [];
     if (kind === "callers") {
       const definitions = await this.definitions([name], 1);
-      const uses = (await this.search([name])).filter((h) => !definitions.some((d) => d.path === h.path && d.range.start === h.line));
+      const uses = (await this.search([name])).filter(
+        (h) => !definitions.some((d) => d.path === h.path && d.range.start === h.line),
+      );
       return this.around(uses, "caller", name);
     }
     if (kind === "definition" || kind === "lines") {
-      return (await this.definitions([name], 1)).map((c) => ({ kind: "definition", path: c.path, revision, startLine: c.range.start, endLine: c.range.end, symbol: c.symbol }));
+      return (await this.definitions([name], 1)).map((c) => ({
+        kind: "definition",
+        path: c.path,
+        revision,
+        startLine: c.range.start,
+        endLine: c.range.end,
+        symbol: c.symbol,
+      }));
     }
     const out: EvidenceRequest[] = [];
     const hits = await this.repo.grep(this.store.shas.base, [name], 5);
-    for (const path of this.filesOf(hits).filter((p) => !this.scope.excluded(p)).slice(0, 8)) {
+    for (const path of this.filesOf(hits)
+      .filter((p) => !this.scope.excluded(p))
+      .slice(0, 8)) {
       const symbols = await extractSymbols((await this.repo.read(this.store.shas.base, path)) ?? "", languageOf(path));
       for (const s of symbols.filter((s) => s.name === name)) {
-        out.push({ kind: "base", path, revision, startLine: s.range.start, endLine: Math.min(s.range.end, s.range.start + MAX_CHUNK_LINES - 1), symbol: s.qualified });
+        out.push({
+          kind: "base",
+          path,
+          revision,
+          startLine: s.range.start,
+          endLine: Math.min(s.range.end, s.range.start + MAX_CHUNK_LINES - 1),
+          symbol: s.qualified,
+        });
       }
     }
     return out;
@@ -182,9 +226,23 @@ export class Retriever {
     for (const hit of ordered) {
       const symbol = enclosing(await this.symbolsOf(hit.path), hit.line);
       // Only an import line, which shows nothing about how it is used.
-      if (kind === "caller" && !symbol && /^\s*(import|from|use|using)\b/.test((await this.repo.read(this.store.shas.head, hit.path))?.split("\n")[hit.line - 1] ?? "")) continue;
+      if (
+        kind === "caller" &&
+        !symbol &&
+        /^\s*(import|from|use|using)\b/.test(
+          (await this.repo.read(this.store.shas.head, hit.path))?.split("\n")[hit.line - 1] ?? "",
+        )
+      )
+        continue;
       const range = around(hit.line, symbol?.range ?? null);
-      out.set(`${hit.path}:${range.start}`, { kind, path: hit.path, revision: "head", startLine: range.start, endLine: range.end, symbol: symbol?.qualified ?? name });
+      out.set(`${hit.path}:${range.start}`, {
+        kind,
+        path: hit.path,
+        revision: "head",
+        startLine: range.start,
+        endLine: range.end,
+        symbol: symbol?.qualified ?? name,
+      });
     }
     return [...out.values()];
   }
@@ -193,13 +251,24 @@ export class Retriever {
   private async imports(unit: ChangeUnit, change: Evidence[]): Promise<Evidence | null> {
     const text = await this.repo.read(this.store.shas.head, unit.path);
     const range = text === null ? null : importsOf(text)?.range;
-    if (!range || change.some((e) => e.revision === "head" && e.startLine <= range.start && e.endLine >= range.end)) return null;
-    return this.store.add({ kind: "imports", path: unit.path, revision: "head", startLine: range.start, endLine: range.end, symbol: "" });
+    if (!range || change.some((e) => e.revision === "head" && e.startLine <= range.start && e.endLine >= range.end))
+      return null;
+    return this.store.add({
+      kind: "imports",
+      path: unit.path,
+      revision: "head",
+      startLine: range.start,
+      endLine: range.end,
+      symbol: "",
+    });
   }
 
   /** Whether a name occurs anywhere in either revision. */
   async exists(name: string): Promise<boolean> {
-    const last = name.split(/[^\p{L}\p{N}_$]+/u).filter(Boolean).at(-1);
+    const last = name
+      .split(/[^\p{L}\p{N}_$]+/u)
+      .filter(Boolean)
+      .at(-1);
     if (!last) return false;
     if ((await this.search([last])).length > 0) return true;
     // The index can leave files out. Only a search of everything can say that a name does not exist.
@@ -260,12 +329,18 @@ export class Retriever {
 
     const unique = new Map<string, Chunk>();
     for (const c of chunks) {
-      if (c.path === unit.path && unit.headExtent && c.range.start >= unit.headExtent.start && c.range.end <= unit.headExtent.end) {
+      if (
+        c.path === unit.path &&
+        unit.headExtent &&
+        c.range.start >= unit.headExtent.start &&
+        c.range.end <= unit.headExtent.end
+      ) {
         continue;
       }
       const key = `${c.path}:${c.range.start}`;
       const previous = unique.get(key);
-      if (!previous || c.symbolScore + c.dependencyScore > previous.symbolScore + previous.dependencyScore) unique.set(key, c);
+      if (!previous || c.symbolScore + c.dependencyScore > previous.symbolScore + previous.dependencyScore)
+        unique.set(key, c);
     }
     const list = [...unique.values()];
     const texts = await Promise.all(list.map((c) => this.text(c)));
@@ -282,7 +357,10 @@ export class Retriever {
           WEIGHTS.proximity * proximity(unit.path, chunk.path),
       }))
       .filter((x) => x.score >= MIN_RELEVANCE)
-      .sort((a, b) => b.score - a.score || a.chunk.path.localeCompare(b.chunk.path) || a.chunk.range.start - b.chunk.range.start)
+      .sort(
+        (a, b) =>
+          b.score - a.score || a.chunk.path.localeCompare(b.chunk.path) || a.chunk.range.start - b.chunk.range.start,
+      )
       .map((x) => x.chunk)
       .filter((c) => {
         if (c.kind !== "definition") return true;
@@ -388,7 +466,10 @@ export class Retriever {
 
   private async text(c: Chunk): Promise<string> {
     const text = await this.repo.read(this.store.shas.head, c.path);
-    return (text ?? "").split("\n").slice(c.range.start - 1, c.range.end).join("\n");
+    return (text ?? "")
+      .split("\n")
+      .slice(c.range.start - 1, c.range.end)
+      .join("\n");
   }
 }
 

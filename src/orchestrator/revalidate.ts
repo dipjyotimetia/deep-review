@@ -93,7 +93,8 @@ async function whatChanged(then: string, { repo, headSha, config, excluded }: Co
   const files = parseDiff(await repo.diff(then, headSha)).filter((f) => !f.binary);
   const changed: Since["changed"] = [];
   for (const file of files.filter((f) => !excluded(f.newPath))) {
-    for (const unit of await buildUnits(file, repo, then, headSha)) changed.push({ path: file.oldPath, symbol: unit.symbol });
+    for (const unit of await buildUnits(file, repo, then, headSha))
+      changed.push({ path: file.oldPath, symbol: unit.symbol });
   }
   const store = new EvidenceStore(repo, { base: then, head: headSha }, config.security["redact-secrets"]);
   return {
@@ -106,7 +107,13 @@ async function whatChanged(then: string, { repo, headSha, config, excluded }: Co
 }
 
 /** Null when nothing that the finding depends on has changed, and nobody argued about it. */
-async function relevantCode(f: KnownFinding, file: FileDiff | undefined, since: Since, { repo, headSha, excluded }: Context, argument?: Argument): Promise<Evidence[] | null> {
+async function relevantCode(
+  f: KnownFinding,
+  file: FileDiff | undefined,
+  since: Since,
+  { repo, headSha, excluded }: Context,
+  argument?: Argument,
+): Promise<Evidence[] | null> {
   const path = file?.newPath ?? f.path;
   const [then, now] = await Promise.all([repo.read(since.store.shas.base, f.path), repo.read(headSha, path)]);
   const own = f.symbol.split(".").at(-1)!;
@@ -116,33 +123,56 @@ async function relevantCode(f: KnownFinding, file: FileDiff | undefined, since: 
     const symbol = symbols.find((s) => f.symbol !== "" && s.qualified === f.symbol);
     return symbol?.range ?? null;
   };
-  const before = (await extent(then, languageOf(f.path))) ?? (then !== null && f.side === "RIGHT" ? around(then, f.line) : null);
+  const before =
+    (await extent(then, languageOf(f.path))) ?? (then !== null && f.side === "RIGHT" ? around(then, f.line) : null);
 
   const uses = new Set(identifiers((then ?? "").split("\n").slice((before?.start ?? 1) - 1, before?.end ?? 0)));
-  const touched = since.changed.filter((c) => (c.path === f.path && (c.symbol === f.symbol || f.symbol === "" || f.side === "LEFT")) || uses.has(c.symbol.split(".").at(-1)!));
+  const touched = since.changed.filter(
+    (c) =>
+      (c.path === f.path && (c.symbol === f.symbol || f.symbol === "" || f.side === "LEFT")) ||
+      uses.has(c.symbol.split(".").at(-1)!),
+  );
   if (touched.length === 0 && !argument) return null;
 
   const out: Evidence[] = [];
   const add = async (revision: Revision, where: string, range: LineRange | null) => {
     if (!range) return;
-    const e = await since.store.add({ kind: revision === "base" ? "base" : "change", path: where, revision, startLine: range.start, endLine: Math.min(range.end, range.start + MAX_LINES), symbol: f.symbol });
+    const e = await since.store.add({
+      kind: revision === "base" ? "base" : "change",
+      path: where,
+      revision,
+      startLine: range.start,
+      endLine: Math.min(range.end, range.start + MAX_LINES),
+      symbol: f.symbol,
+    });
     if (e && !out.includes(e)) out.push(e);
   };
   if (touched.length > 0 || now === null) await add("base", f.path, before);
   const after = await extent(now, languageOf(path));
   await add("head", path, after);
-  if (!after && now !== null) for (const hunk of file?.hunks.slice(0, 4) ?? []) await add("head", path, around(now, hunk.newStart));
+  if (!after && now !== null)
+    for (const hunk of file?.hunks.slice(0, 4) ?? []) await add("head", path, around(now, hunk.newStart));
   if (argument) {
     if (!after && now !== null && !file) await add("head", path, around(now, f.line));
     // "The caller checks that" is the most common objection, so the callers have to be there.
     const uses = own ? await repo.grep(headSha, [own], MAX_USES) : [];
-    for (const hit of uses.filter((u) => !excluded(u.path) && !out.some((e) => e.revision === "head" && e.path === u.path && u.line >= e.startLine && u.line <= e.endLine)).slice(0, MAX_USES)) {
+    for (const hit of uses
+      .filter(
+        (u) =>
+          !excluded(u.path) &&
+          !out.some((e) => e.revision === "head" && e.path === u.path && u.line >= e.startLine && u.line <= e.endLine),
+      )
+      .slice(0, MAX_USES)) {
       const text = await repo.read(headSha, hit.path);
       if (text !== null) await add("head", hit.path, around(text, hit.line));
     }
   }
   // The symbol may have moved, and the fix may be in something it calls.
-  const names = [...(after || !own ? [] : [own]), ...touched.map((c) => c.symbol), ...(argument ? identifiers([argument.text]).slice(0, 8) : [])].filter(Boolean);
+  const names = [
+    ...(after || !own ? [] : [own]),
+    ...touched.map((c) => c.symbol),
+    ...(argument ? identifiers([argument.text]).slice(0, 8) : []),
+  ].filter(Boolean);
   out.push(...(await since.retriever.lookup(names, new Set(out.map((e) => e.id)))));
   return out;
 }
@@ -151,14 +181,22 @@ function around(text: string, line: number): LineRange {
   return { start: Math.max(1, line - WINDOW), end: Math.min(text.split("\n").length, line + WINDOW) };
 }
 
-async function ask(f: KnownFinding, evidence: Evidence[], since: Since, { gateway, config }: Context, argument?: Argument): Promise<{ status: "fixed" | "withdrawn" | "open"; reason: string }> {
+async function ask(
+  f: KnownFinding,
+  evidence: Evidence[],
+  since: Since,
+  { gateway, config }: Context,
+  argument?: Argument,
+): Promise<{ status: "fixed" | "withdrawn" | "open"; reason: string }> {
   const reply = await gateway.call(
     {
       task: "revalidate",
       ...roleSettings(config.models.judge),
       system: revalidatePrompt,
       cacheSystem: false,
-      user: untrusted(`Reported defect (${f.category}) in ${f.path}, line ${f.line}${f.symbol ? `, ${f.symbol}` : ""}:\n${since.store.display(f.text)}\n\n${argument ? `Reply from a maintainer:\n${since.store.display(argument.text).replace(/<(\/?)evidence/gi, "<$1 evidence")}\n\n` : ""}${since.renderer.render(evidence)}`),
+      user: untrusted(
+        `Reported defect (${f.category}) in ${f.path}, line ${f.line}${f.symbol ? `, ${f.symbol}` : ""}:\n${since.store.display(f.text)}\n\n${argument ? `Reply from a maintainer:\n${since.store.display(argument.text).replace(/<(\/?)evidence/gi, "<$1 evidence")}\n\n` : ""}${since.renderer.render(evidence)}`,
+      ),
       schema: RevalidationSchema,
     },
     "judgement",

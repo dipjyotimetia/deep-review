@@ -7,10 +7,16 @@ import { isReproduced, planDigest, type Plan, type Results } from "./contracts.t
  * Adds the outcome to comments that are already there. The results come from a job that ran untrusted code, so
  * all they can do is confirm a finding that passed every other check. They cannot add, remove or change one.
  */
-export async function confirmFindings(github: GitHubPort, plan: Plan, results: Results, bot: string): Promise<{ confirmed: number; reason: string }> {
+export async function confirmFindings(
+  github: GitHubPort,
+  plan: Plan,
+  results: Results,
+  bot: string,
+): Promise<{ confirmed: number; reason: string }> {
   if (results.plan !== planDigest(plan)) return { confirmed: 0, reason: "the results belong to another plan" };
   const pr = await github.pullRequest();
-  if (pr.state !== "open" || pr.headSha !== plan.headSha) return { confirmed: 0, reason: "the pull request has changed since" };
+  if (pr.state !== "open" || pr.headSha !== plan.headSha)
+    return { confirmed: 0, reason: "the pull request has changed since" };
   const comments = await github.reviewComments();
   const known = knownFindings(comments, bot);
   let confirmed = 0;

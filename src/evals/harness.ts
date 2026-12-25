@@ -18,7 +18,9 @@ export const CaseSchema = z.object({
   description: z.string(),
   tags: z.array(z.string()).default([]),
   /** Where the code is, for cases without base/ and head/ directories. */
-  source: z.object({ repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), base: z.string(), head: z.string() }).optional(),
+  source: z
+    .object({ repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), base: z.string(), head: z.string() })
+    .optional(),
   pullRequest: z.object({ title: z.string(), body: z.string().default("") }),
   /** Reference defects. An empty list means that the change is clean. */
   defects: z.array(
@@ -35,7 +37,15 @@ export const CaseSchema = z.object({
   rules: z.string().default(""),
   /** A comment from an earlier review with a reply that gives a reason, and what has to come of it. */
   earlier: z
-    .object({ path: z.string(), line: z.int(), symbol: z.string().default(""), category: z.enum(CATEGORIES), text: z.string(), reply: z.string(), withdrawn: z.boolean() })
+    .object({
+      path: z.string(),
+      line: z.int(),
+      symbol: z.string().default(""),
+      category: z.enum(CATEGORIES),
+      text: z.string(),
+      reply: z.string(),
+      withdrawn: z.boolean(),
+    })
     .optional(),
   /** Changed files that nobody can review, and that the summary has to name. */
   unread: z.array(z.string()).default([]),
@@ -51,7 +61,8 @@ export async function loadCases(dataset: string): Promise<EvalCase[]> {
   for (const entry of (await readdir(dataset, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     const dir = join(dataset, entry.name);
     const file = Bun.file(join(dir, "case.json"));
-    if (entry.isDirectory() && (await file.exists())) out.push({ ...CaseSchema.parse(await file.json()), id: entry.name, dir });
+    if (entry.isDirectory() && (await file.exists()))
+      out.push({ ...CaseSchema.parse(await file.json()), id: entry.name, dir });
   }
   if (out.length === 0) throw new Error(`No cases found in ${dataset}`);
   return out;
@@ -59,23 +70,45 @@ export async function loadCases(dataset: string): Promise<EvalCase[]> {
 
 /** One step per architectural claim, so each stage has to earn its cost. */
 export const EXPERIMENTS = {
-  baseline: { features: { context: false, verification: false, judge: false, directReview: false, overview: false }, config: {} },
-  context: { features: { context: true, verification: false, judge: false, directReview: false, overview: false }, config: {} },
-  verified: { features: { context: true, verification: true, judge: false, directReview: false, overview: false }, config: {} },
-  judged: { features: { directReview: false, overview: false }, config: { counterexamples: "off", "second-judge": "off" } },
+  baseline: {
+    features: { context: false, verification: false, judge: false, directReview: false, overview: false },
+    config: {},
+  },
+  context: {
+    features: { context: true, verification: false, judge: false, directReview: false, overview: false },
+    config: {},
+  },
+  verified: {
+    features: { context: true, verification: true, judge: false, directReview: false, overview: false },
+    config: {},
+  },
+  judged: {
+    features: { directReview: false, overview: false },
+    config: { counterexamples: "off", "second-judge": "off" },
+  },
   adversarial: { features: { directReview: false, overview: false }, config: {} },
   direct: { features: { overview: false }, config: {} },
   full: { features: {}, config: {} },
   /** The same, but the judge names its verdict before it gives its reasons. */
   "verdict-first": { features: { verdictFirst: true }, config: {} },
   /** The comparison that matters: one pass of the strong model with the same context. */
-  "single-strong": { features: { verification: false, judge: false, directReview: false, overview: false, discovery: "direct-reviewer" }, config: {} },
+  "single-strong": {
+    features: { verification: false, judge: false, directReview: false, overview: false, discovery: "direct-reviewer" },
+    config: {},
+  },
 } as const satisfies Record<string, { features: Partial<Features>; config: Partial<Config["verification"]> }>;
 export type Experiment = keyof typeof EXPERIMENTS;
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
-  const proc = Bun.spawn(["git", "-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const proc = Bun.spawn(
+    ["git", "-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "-c", "commit.gpgsign=false", ...args],
+    { cwd, stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
   if (code !== 0) throw new Error(`git ${args[0]}: ${err}`);
   return out.trim();
 }
@@ -94,14 +127,27 @@ export async function materialise(dir: string): Promise<{ path: string; base: st
   return { path, base: await commit("base"), head: await commit("head") };
 }
 
-async function openCase(c: EvalCase, signal: AbortSignal): Promise<{ repo: GitRepo; base: string; head: string; dispose: () => Promise<void> }> {
+async function openCase(
+  c: EvalCase,
+  signal: AbortSignal,
+): Promise<{ repo: GitRepo; base: string; head: string; dispose: () => Promise<void> }> {
   if (c.source) {
     const { repository, base, head } = c.source;
-    const repo = await GitRepo.fetchCommits(`https://github.com/${repository}.git`, [base, head], process.env.GITHUB_TOKEN ?? null, signal);
+    const repo = await GitRepo.fetchCommits(
+      `https://github.com/${repository}.git`,
+      [base, head],
+      process.env.GITHUB_TOKEN ?? null,
+      signal,
+    );
     return { repo, base, head, dispose: () => repo.dispose() };
   }
   const { path, base, head } = await materialise(c.dir);
-  return { repo: await GitRepo.local(path, signal), base, head, dispose: () => rm(path, { recursive: true, force: true }) };
+  return {
+    repo: await GitRepo.local(path, signal),
+    base,
+    head,
+    dispose: () => rm(path, { recursive: true, force: true }),
+  };
 }
 
 /**
@@ -146,9 +192,17 @@ export interface CaseResult {
   overruns: number;
 }
 
-export async function runCase(c: EvalCase, experiment: Experiment, provider: ModelProvider, configured: Config, signal: AbortSignal, matcher?: Matcher): Promise<CaseResult & { result: PipelineResult }> {
+export async function runCase(
+  c: EvalCase,
+  experiment: Experiment,
+  provider: ModelProvider,
+  configured: Config,
+  signal: AbortSignal,
+  matcher?: Matcher,
+): Promise<CaseResult & { result: PipelineResult }> {
   const needsMatcher = c.defects.some((d) => !d.lines);
-  if (needsMatcher && !matcher) throw new Error(`${c.id} has defects without a position, which takes a model to compare`);
+  if (needsMatcher && !matcher)
+    throw new Error(`${c.id} has defects without a position, which takes a model to compare`);
   const work = await openCase(c, signal);
   const telemetry = new Telemetry("error");
   try {
@@ -177,9 +231,20 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
     });
     const walkthrough = await result.explain();
     const durationMs = Date.now() - telemetry.startedAt;
-    const wrongOutcomes = provider.name === "scripted" ? c.scripted.filter((f) => f.outcome && !result.records.some((r) => r.title === f.title && r.outcome === f.outcome)).map((f) => f.title) : [];
-    if (provider.name === "scripted" && c.walkthrough !== undefined && (walkthrough !== null) !== c.walkthrough) wrongOutcomes.push(c.walkthrough ? "no walkthrough" : "walkthrough of a change that explains itself");
-    return { wrongOutcomes, ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()), durationMs, result };
+    const wrongOutcomes =
+      provider.name === "scripted"
+        ? c.scripted
+            .filter((f) => f.outcome && !result.records.some((r) => r.title === f.title && r.outcome === f.outcome))
+            .map((f) => f.title)
+        : [];
+    if (provider.name === "scripted" && c.walkthrough !== undefined && (walkthrough !== null) !== c.walkthrough)
+      wrongOutcomes.push(c.walkthrough ? "no walkthrough" : "walkthrough of a change that explains itself");
+    return {
+      wrongOutcomes,
+      ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()),
+      durationMs,
+      result,
+    };
   } finally {
     await work.dispose();
   }
@@ -197,7 +262,10 @@ const TOLERANCE = 2;
 const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
 
 const isAt = (r: PipelineResult["records"][number], defects: EvalCase["defects"]): boolean =>
-  defects.some((d) => d.path === r.path && r.line !== null && r.line >= d.lines![0] - TOLERANCE && r.line <= d.lines![1] + TOLERANCE);
+  defects.some(
+    (d) =>
+      d.path === r.path && r.line !== null && r.line >= d.lines![0] - TOLERANCE && r.line <= d.lines![1] + TOLERANCE,
+  );
 
 /** Only defects with a position count, because dropped findings are not worth a model call to compare. */
 function scoreJudge(c: EvalCase, result: PipelineResult, missed: EvalCase["defects"]): JudgeCounts {
@@ -213,20 +281,38 @@ function scoreJudge(c: EvalCase, result: PipelineResult, missed: EvalCase["defec
 }
 
 /** Which comment describes which defect, for the defects that have no position. */
-async function described(c: EvalCase, result: PipelineResult, matcher: Matcher, signal: AbortSignal): Promise<Map<number, number>> {
+async function described(
+  c: EvalCase,
+  result: PipelineResult,
+  matcher: Matcher,
+  signal: AbortSignal,
+): Promise<Map<number, number>> {
   const loose = c.defects.flatMap((d, i) => (d.lines ? [] : [i]));
   const comments = [...result.publish, ...result.overflow].map((f) => `${f.title}\n${f.claim}\n${f.triggerCondition}`);
-  const pairs = await matcher(comments, loose.map((i) => c.defects[i]!.note), signal);
+  const pairs = await matcher(
+    comments,
+    loose.map((i) => c.defects[i]!.note),
+    signal,
+  );
   return new Map([...pairs].map(([comment, defect]) => [comment, loose[defect]!]));
 }
 
-function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>): Omit<CaseResult, "durationMs" | "wrongOutcomes"> {
+function score(
+  c: EvalCase,
+  result: PipelineResult,
+  pairs: Map<number, number>,
+): Omit<CaseResult, "durationMs" | "wrongOutcomes"> {
   const open = [...c.defects];
   const evidence = evidenceView(result.records);
   const published: CaseResult["published"] = [];
   for (const [i, f] of [...result.publish, ...result.overflow].entries()) {
-    const at = open.findIndex(
-      (d) => !d.lines ? d === c.defects[pairs.get(i) ?? -1] : d.path === f.anchor.path && d.side === f.anchor.side && f.anchor.line >= d.lines[0] - TOLERANCE && f.anchor.line <= d.lines[1] + TOLERANCE,
+    const at = open.findIndex((d) =>
+      !d.lines
+        ? d === c.defects[pairs.get(i) ?? -1]
+        : d.path === f.anchor.path &&
+          d.side === f.anchor.side &&
+          f.anchor.line >= d.lines[0] - TOLERANCE &&
+          f.anchor.line <= d.lines[1] + TOLERANCE,
     );
     if (at >= 0) open.splice(at, 1);
     published.push({ title: f.title, location: `${f.anchor.path}:${f.anchor.line}`, matched: at >= 0 });
@@ -243,11 +329,19 @@ function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>):
     defects: c.defects.length,
     highSeverityDefects: c.defects.filter((d) => isHigh(d.severity)).length,
     invalidReferences: [...result.publish, ...result.overflow].filter((f) => f.anchor.line === 0).length,
-    withoutEvidence: [...result.publish, ...result.overflow].filter((f) => !f.verdict.supporting_evidence_ids.some((id) => evidence(id))).length,
+    withoutEvidence: [...result.publish, ...result.overflow].filter(
+      (f) => !f.verdict.supporting_evidence_ids.some((id) => evidence(id)),
+    ).length,
     undisclosed: c.unread.filter((path) => !result.coverage.skipped.some((s) => s.check && s.path === path)),
     scored: c.defects.some((d) => !d.lines)
       ? []
-      : result.records.flatMap((r) => (r.quality !== null && r.evidenceLevel !== "E4" && (r.outcome === "published" || r.outcome === "overflow" || r.gate === "score") ? [{ quality: r.quality, right: isAt(r, c.defects) }] : [])),
+      : result.records.flatMap((r) =>
+          r.quality !== null &&
+          r.evidenceLevel !== "E4" &&
+          (r.outcome === "published" || r.outcome === "overflow" || r.gate === "score")
+            ? [{ quality: r.quality, right: isAt(r, c.defects) }]
+            : [],
+        ),
     published,
     costMicros: result.budget.spentMicros,
     overruns: result.budget.reservationOverruns,
@@ -311,19 +405,29 @@ export function sweep(results: CaseResult[], limits = [70, 75, 80, 85, 90, 95]):
   return limits.map((minQuality) => {
     const through = all.filter((s) => s.quality >= minQuality);
     const good = through.filter((s) => s.right).length;
-    return { minQuality, findings: through.length, precision: ratio(good, through.length), precisionAtLeast: lowerBound(good, through.length), kept: ratio(good, right) };
+    return {
+      minQuality,
+      findings: through.length,
+      precision: ratio(good, through.length),
+      precisionAtLeast: lowerBound(good, through.length),
+      kept: ratio(good, right),
+    };
   });
 }
 
 const ratio = (a: number, b: number): number | null => (b === 0 ? null : a / b);
-const quantile = (values: number[], q: number): number => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
+const quantile = (values: number[], q: number): number =>
+  [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
 
 /** Ratios with nothing to divide by are null. A reviewer that publishes nothing has no precision, not a perfect one. */
 export function summarise(results: CaseResult[]): Metrics {
   const sum = (pick: (r: CaseResult) => number) => results.reduce((n, r) => n + pick(r), 0);
   const tp = sum((r) => r.truePositives);
   const precision = ratio(tp, tp + sum((r) => r.falsePositives));
-  const recall = ratio(tp, sum((r) => r.defects));
+  const recall = ratio(
+    tp,
+    sum((r) => r.defects),
+  );
   const high = sum((r) => r.highSeverityDefects);
   const missedHigh = sum((r) => r.missed.filter((m) => isHigh(m.severity)).length);
   const clean = results.filter((r) => r.clean);
@@ -333,15 +437,32 @@ export function summarise(results: CaseResult[]): Metrics {
     precisionAtLeast: lowerBound(tp, tp + sum((r) => r.falsePositives)),
     recall,
     highSeverityRecall: ratio(high - missedHigh, high),
-    f05: precision === null || recall === null ? null : precision + recall === 0 ? 0 : (1.25 * precision * recall) / (0.25 * precision + recall),
+    f05:
+      precision === null || recall === null
+        ? null
+        : precision + recall === 0
+          ? 0
+          : (1.25 * precision * recall) / (0.25 * precision + recall),
     cleanWithoutFindings: ratio(clean.filter((r) => r.falsePositives === 0).length, clean.length),
-    judgePrecision: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongAccepts)),
-    judgeRecall: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongRejects)),
+    judgePrecision: ratio(
+      sum((r) => r.judge.rightAccepts),
+      sum((r) => r.judge.rightAccepts + r.judge.wrongAccepts),
+    ),
+    judgeRecall: ratio(
+      sum((r) => r.judge.rightAccepts),
+      sum((r) => r.judge.rightAccepts + r.judge.wrongRejects),
+    ),
     invalidReferences: sum((r) => r.invalidReferences),
     withoutEvidence: sum((r) => r.withoutEvidence),
     incompleteCases: results.filter((r) => r.status !== "complete").length,
-    medianCostMicros: quantile(results.map((r) => r.costMicros), 0.5),
-    p95DurationMs: quantile(results.map((r) => r.durationMs), 0.95),
+    medianCostMicros: quantile(
+      results.map((r) => r.costMicros),
+      0.5,
+    ),
+    p95DurationMs: quantile(
+      results.map((r) => r.durationMs),
+      0.95,
+    ),
     reservationOverruns: sum((r) => r.overruns),
   };
 }

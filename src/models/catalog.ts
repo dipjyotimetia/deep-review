@@ -1,5 +1,13 @@
 /** Every way to reach a model. The last three run the vendor's own command line tool with the user's own sign-in. */
-export const PROVIDERS = ["anthropic", "openai", "gemini", "openai-compatible", "claude-code", "codex", "copilot"] as const;
+export const PROVIDERS = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "openai-compatible",
+  "claude-code",
+  "codex",
+  "copilot",
+] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
 /** Covered by a plan instead of billed per token. */
@@ -22,10 +30,15 @@ const VENDOR: Record<ProviderId, "anthropic" | "openai" | "gemini" | null> = {
  * change from one review to the next. The second opinion comes from a third vendor, or else from the first one,
  * so that a critical finding always has the approval of two.
  */
-export function crossVendor(primary: ProviderId, withKey: readonly ProviderId[]): { judge: ProviderId; escalation: ProviderId } | null {
+export function crossVendor(
+  primary: ProviderId,
+  withKey: readonly ProviderId[],
+): { judge: ProviderId; escalation: ProviderId } | null {
   // Without its own key the review is skipped, and that should not turn into half a review.
   if (VENDOR[primary] === null || !(isSubscription(primary) || withKey.includes(primary))) return null;
-  const others = (["openai", "gemini", "anthropic"] as const).filter((id) => withKey.includes(id) && VENDOR[id] !== VENDOR[primary]);
+  const others = (["openai", "gemini", "anthropic"] as const).filter(
+    (id) => withKey.includes(id) && VENDOR[id] !== VENDOR[primary],
+  );
   return others.length === 0 ? null : { judge: others[0]!, escalation: others[1] ?? primary };
 }
 

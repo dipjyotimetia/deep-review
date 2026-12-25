@@ -35,7 +35,8 @@ const MAX_KEYS = 1200;
 const MAX_REJECTED = 50;
 const MAX_TEXT = 160;
 
-export const rejectedText = (f: Pick<VerifiedCandidate, "title" | "claim">): string => redactSecrets(`${f.title} ${f.claim}`).slice(0, MAX_TEXT);
+export const rejectedText = (f: Pick<VerifiedCandidate, "title" | "claim">): string =>
+  redactSecrets(`${f.title} ${f.claim}`).slice(0, MAX_TEXT);
 
 /** A model often repeats itself. The same words about the same unchanged code get the same answer, for free. */
 export const wasRejected = (rejected: Rejected[], unit: string, fp: string, text: string): boolean =>

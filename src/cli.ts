@@ -5,7 +5,16 @@ import { parseArgs } from "node:util";
 import { configDigest, parseConfig } from "./config/load.ts";
 import type { Config } from "./config/schema.ts";
 import type { ReviewSnapshot } from "./contracts.ts";
-import { EXPERIMENTS, loadCases, runCase, stability, summarise, sweep, type CaseResult, type Experiment } from "./evals/harness.ts";
+import {
+  EXPERIMENTS,
+  loadCases,
+  runCase,
+  stability,
+  summarise,
+  sweep,
+  type CaseResult,
+  type Experiment,
+} from "./evals/harness.ts";
 import { FORMATS, importBenchmark, type Format, type Lookup } from "./evals/importers.ts";
 import { modelMatcher, type Matcher } from "./evals/matcher.ts";
 import { bySize, codeCommits, replay, StandInProvider, type Replayed } from "./evals/replay.ts";
@@ -86,7 +95,12 @@ const createProvider = (config: Config): ProviderRouter => new ProviderRouter(co
 function overrides() {
   const cost = values["max-cost-usd"];
   if (cost !== undefined && !(Number(cost) > 0)) throw new UsageError("--max-cost-usd must be a positive number");
-  return { withKey: KEYED.filter((id) => credentials().keys[id]), ...(values.provider ? { provider: values.provider } : {}), ...(values.profile ? { profile: values.profile } : {}), ...(cost ? { maxCostUsd: Number(cost) } : {}) };
+  return {
+    withKey: KEYED.filter((id) => credentials().keys[id]),
+    ...(values.provider ? { provider: values.provider } : {}),
+    ...(values.profile ? { profile: values.profile } : {}),
+    ...(cost ? { maxCostUsd: Number(cost) } : {}),
+  };
 }
 
 function interrupt(): AbortSignal {
@@ -107,14 +121,23 @@ async function saveReport(report: ReviewReport, sarif: object | null): Promise<v
 function printFindings(report: ReviewReport): void {
   console.log(`Status: ${report.status}${report.statusReasons.length ? ` (${report.statusReasons.join("; ")})` : ""}`);
   for (const r of report.records.filter((x) => x.outcome === "published")) {
-    console.log(`\n[${r.severity}] ${r.title}\n  ${r.path}:${r.line}  ${r.category}, quality ${r.quality}\n  ${r.reason}`);
+    console.log(
+      `\n[${r.severity}] ${r.title}\n  ${r.path}:${r.line}  ${r.category}, quality ${r.quality}\n  ${r.reason}`,
+    );
   }
   const f = report.findings;
   if (f) {
-    console.log(`\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published`);
+    console.log(
+      `\n${f.discovered} candidates, ${f.rejected} rejected, ${f.abstained} undecided, ${f.duplicates} duplicates, ${f.published} published`,
+    );
   }
-  const plan = report.subscriptionMicros > 0 ? ` (and plan usage worth $${(report.subscriptionMicros / 1_000_000).toFixed(4)} at API prices)` : "";
-  console.log(`Cost: $${(report.costMicros / 1_000_000).toFixed(4)}${plan}, time: ${(report.durationMs / 1000).toFixed(1)}s`);
+  const plan =
+    report.subscriptionMicros > 0
+      ? ` (and plan usage worth $${(report.subscriptionMicros / 1_000_000).toFixed(4)} at API prices)`
+      : "";
+  console.log(
+    `Cost: $${(report.costMicros / 1_000_000).toFixed(4)}${plan}, time: ${(report.durationMs / 1000).toFixed(1)}s`,
+  );
 }
 
 async function reviewLocal(): Promise<number> {
@@ -155,7 +178,8 @@ async function reviewLocal(): Promise<number> {
 
 async function reviewRemote(): Promise<number> {
   const number = Number(values.pr);
-  if (!values.repo || !Number.isInteger(number) || number < 1) throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
+  if (!values.repo || !Number.isInteger(number) || number < 1)
+    throw new UsageError("Give --repo owner/repo and --pr NUMBER, or --local");
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new UsageError("Set GITHUB_TOKEN");
   const webUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${values.repo}`;
@@ -182,10 +206,14 @@ async function reviewRemote(): Promise<number> {
 
 async function explain(): Promise<number> {
   const file = Bun.file(values.report);
-  if (!(await file.exists())) throw new UsageError(`No report at ${values.report}. Run a review first, or pass --report`);
+  if (!(await file.exists()))
+    throw new UsageError(`No report at ${values.report}. Run a review first, or pass --report`);
   const report = (await file.json()) as ReviewReport;
   const r = report.records.find((x) => x.id === values.finding);
-  if (!r) throw new UsageError(`No finding ${values.finding ?? ""}. Known: ${report.records.map((x) => x.id).join(", ") || "none"}`);
+  if (!r)
+    throw new UsageError(
+      `No finding ${values.finding ?? ""}. Known: ${report.records.map((x) => x.id).join(", ") || "none"}`,
+    );
   console.log(`${r.id}  ${r.title}`);
   console.log(`  outcome     ${r.outcome}${r.gate ? ` at gate "${r.gate}"` : ""}`);
   console.log(`  reason      ${r.reason}`);
@@ -196,8 +224,12 @@ async function explain(): Promise<number> {
   for (const e of r.evidence) console.log(`    ${e.id}  ${e.path}:${e.lines} (${e.revision})  ${e.hash.slice(0, 19)}`);
   if (r.verdict) {
     const v = r.verdict;
-    console.log(`  judge       ${v.verdict}: correctness ${v.technical_correctness}, evidence ${v.evidence_sufficiency}, regression ${v.regression_relevance}, actionability ${v.actionability}`);
-    console.log(`              in base: ${v.present_in_base}; supports: ${v.supporting_evidence_ids.join(", ") || "none"}; contradicts: ${v.contradicting_evidence_ids.join(", ") || "none"}`);
+    console.log(
+      `  judge       ${v.verdict}: correctness ${v.technical_correctness}, evidence ${v.evidence_sufficiency}, regression ${v.regression_relevance}, actionability ${v.actionability}`,
+    );
+    console.log(
+      `              in base: ${v.present_in_base}; supports: ${v.supporting_evidence_ids.join(", ") || "none"}; contradicts: ${v.contradicting_evidence_ids.join(", ") || "none"}`,
+    );
     console.log(`              ${v.decision_reason}`);
   }
   if (r.quality !== null) console.log(`  quality     ${r.quality}`);
@@ -209,7 +241,8 @@ async function evaluate(): Promise<number> {
   const names = (values.experiment === "all" ? Object.keys(EXPERIMENTS) : [values.experiment]) as Experiment[];
   for (const n of names) if (!(n in EXPERIMENTS)) throw new UsageError(`Unknown experiment ${n}`);
   const runs = Number(values.runs);
-  if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new UsageError("--runs must be a whole number from 1 to 10");
+  if (!Number.isInteger(runs) || runs < 1 || runs > 10)
+    throw new UsageError("--runs must be a whole number from 1 to 10");
   const cases = await loadCases(values.dataset);
   const yaml = values.config ? await Bun.file(values.config).text() : null;
   const config = parseConfig(yaml, scripted ? {} : overrides());
@@ -217,15 +250,25 @@ async function evaluate(): Promise<number> {
   let matcher: Matcher | undefined;
   if (!scripted && cases.some((c) => c.defects.some((d) => !d.lines))) {
     const matching = values["match-provider"] ? parseConfig(null, { provider: values["match-provider"] }) : config;
-    if (providersOf(config).includes(matching.models.judge.provider)) console.warn(`Warning: ${matching.models.judge.provider} is being measured and also decides which comments are right. Use --match-provider to pick another one.\n`);
+    if (providersOf(config).includes(matching.models.judge.provider))
+      console.warn(
+        `Warning: ${matching.models.judge.provider} is being measured and also decides which comments are right. Use --match-provider to pick another one.\n`,
+      );
     matcher = modelMatcher(createProvider(matching), matching);
   }
   if (!scripted) {
     const ceiling = cases.length * names.length * runs * config.budget["max-cost-usd"];
-    console.log(`Running ${cases.length} cases, ${names.length} experiment(s), ${runs} run(s) each, against the real API. Judge: ${config.models.judge.provider}/${config.models.judge.model}. Spending limit: $${ceiling.toFixed(2)}`);
+    console.log(
+      `Running ${cases.length} cases, ${names.length} experiment(s), ${runs} run(s) each, against the real API. Judge: ${config.models.judge.provider}/${config.models.judge.model}. Spending limit: $${ceiling.toFixed(2)}`,
+    );
   } else console.log("Scripted replies: this checks the pipeline's decisions. It does not measure model quality.\n");
 
-  const report: Record<string, unknown> = { engineVersion: ENGINE_VERSION, provider: values.provider ?? config.models.provider, dataset: values.dataset, at: new Date().toISOString() };
+  const report: Record<string, unknown> = {
+    engineVersion: ENGINE_VERSION,
+    provider: values.provider ?? config.models.provider,
+    dataset: values.dataset,
+    at: new Date().toISOString(),
+  };
   let regressions = 0;
   for (const name of names) {
     const rounds = Array.from({ length: runs }, (): CaseResult[] => []);
@@ -242,10 +285,15 @@ async function evaluate(): Promise<number> {
     );
     const results = rounds.flat();
     for (const r of results) {
-      const good = r.falsePositives === 0 && r.missed.length === 0 && r.wrongAnswers + r.withoutEvidence + r.undisclosed.length + r.wrongOutcomes.length === 0;
+      const good =
+        r.falsePositives === 0 &&
+        r.missed.length === 0 &&
+        r.wrongAnswers + r.withoutEvidence + r.undisclosed.length + r.wrongOutcomes.length === 0;
       if (!good) regressions++;
       if (name === "full" || names.length === 1) {
-        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}${r.withoutEvidence ? "  no evidence shown" : ""}${r.undisclosed.length ? `  not named: ${r.undisclosed.join(", ")}` : ""}${r.wrongOutcomes.length ? `  ended wrongly: ${r.wrongOutcomes.join("; ")}` : ""}`);
+        console.log(
+          `${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}${r.withoutEvidence ? "  no evidence shown" : ""}${r.undisclosed.length ? `  not named: ${r.undisclosed.join(", ")}` : ""}${r.wrongOutcomes.length ? `  ended wrongly: ${r.wrongOutcomes.join("; ")}` : ""}`,
+        );
       }
     }
     const m = { ...summarise(results), stability: stability(rounds) };
@@ -253,12 +301,17 @@ async function evaluate(): Promise<number> {
     console.log(
       `${name.padEnd(14)} precision ${pct(m.precision)} (at least ${pct(m.precisionAtLeast)})  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
     );
-    if (m.judgePrecision !== null || m.judgeRecall !== null) console.log(`${"".padEnd(14)} judge alone: precision ${pct(m.judgePrecision)}  recall ${pct(m.judgeRecall)}`);
-    if (m.stability !== null) console.log(`${"".padEnd(14)} same result in all ${runs} runs: ${pct(m.stability)} of cases`);
+    if (m.judgePrecision !== null || m.judgeRecall !== null)
+      console.log(`${"".padEnd(14)} judge alone: precision ${pct(m.judgePrecision)}  recall ${pct(m.judgeRecall)}`);
+    if (m.stability !== null)
+      console.log(`${"".padEnd(14)} same result in all ${runs} runs: ${pct(m.stability)} of cases`);
     const limits = sweep(results);
     if (!scripted && limits.some((l) => l.findings > 0)) {
       console.log(`${"".padEnd(14)} with another min-quality-score:`);
-      for (const l of limits) console.log(`${"".padEnd(16)} ${l.minQuality}: ${l.findings} finding(s), precision ${pct(l.precision)} (at least ${pct(l.precisionAtLeast)}), keeps ${pct(l.kept)} of the right ones`);
+      for (const l of limits)
+        console.log(
+          `${"".padEnd(16)} ${l.minQuality}: ${l.findings} finding(s), precision ${pct(l.precision)} (at least ${pct(l.precisionAtLeast)}), keeps ${pct(l.kept)} of the right ones`,
+        );
     }
     report[name] = { metrics: m, sweep: limits, cases: results };
   }
@@ -273,7 +326,8 @@ async function evaluate(): Promise<number> {
 /** Says what a budget covers. No model is called, so it costs nothing and says nothing about findings. */
 async function replayHistory(): Promise<number> {
   const limit = Number(values.limit ?? 30);
-  if (!values.repo || !Number.isInteger(limit) || limit < 1) throw new UsageError("Give --repo DIR and, if you like, --limit N");
+  if (!values.repo || !Number.isInteger(limit) || limit < 1)
+    throw new UsageError("Give --repo DIR and, if you like, --limit N");
   const dir = values.repo;
   const config = parseConfig(values.config ? await Bun.file(values.config).text() : null, overrides());
   // It costs time and no money, so it does not matter here.
@@ -282,12 +336,18 @@ async function replayHistory(): Promise<number> {
   const rows: Replayed[] = [];
   const queue = (await codeCommits(dir, limit)).values();
   const worker = async () => {
-    for (const c of queue) rows.push(await replay(await GitRepo.local(dir, signal), c, config, new StandInProvider(), signal));
+    for (const c of queue)
+      rows.push(await replay(await GitRepo.local(dir, signal), c, config, new StandInProvider(), signal));
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  console.log(`${rows.length} commits, up to $${config.budget["max-cost-usd"]} and ${config.budget["max-model-calls"]} calls each. The replies are stand-ins, so this only measures cost and coverage.\n`);
+  console.log(
+    `${rows.length} commits, up to $${config.budget["max-cost-usd"]} and ${config.budget["max-model-calls"]} calls each. The replies are stand-ins, so this only measures cost and coverage.\n`,
+  );
   for (const s of bySize(rows)) {
-    if (s.commits > 0) console.log(`${s.size.padEnd(16)} ${String(s.commits).padStart(4)} commits  ${String(s.incomplete).padStart(4)} incomplete  mean $${(s.meanCostMicros / 1e6).toFixed(3)}  ${s.meanCalls.toFixed(1)} calls`);
+    if (s.commits > 0)
+      console.log(
+        `${s.size.padEnd(16)} ${String(s.commits).padStart(4)} commits  ${String(s.incomplete).padStart(4)} incomplete  mean $${(s.meanCostMicros / 1e6).toFixed(3)}  ${s.meanCalls.toFixed(1)} calls`,
+      );
   }
   if (values.output) await Bun.write(values.output, JSON.stringify(rows, null, 2));
   return 0;
@@ -296,10 +356,12 @@ async function replayHistory(): Promise<number> {
 async function importCases(): Promise<number> {
   const { format, input, output } = values;
   const limit = values.limit === undefined ? Infinity : Number(values.limit);
-  if (!format || !(format in FORMATS) || !input || !output || !(limit > 0)) throw new UsageError(`Give --format ${Object.keys(FORMATS).join("|")}, --input DIR and --output DIR`);
+  if (!format || !(format in FORMATS) || !input || !output || !(limit > 0))
+    throw new UsageError(`Give --format ${Object.keys(FORMATS).join("|")}, --input DIR and --output DIR`);
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new UsageError("Set GITHUB_TOKEN. Any token that can read public repositories will do");
-  const client = (repository: string, number: number) => new GitHubClient(token, repository, number, process.env.GITHUB_API_URL);
+  const client = (repository: string, number: number) =>
+    new GitHubClient(token, repository, number, process.env.GITHUB_API_URL);
   const lookup: Lookup = {
     pullRequest: async (repository, number) => {
       const pr = await client(repository, number).pullRequest();

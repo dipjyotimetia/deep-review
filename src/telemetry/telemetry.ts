@@ -45,7 +45,14 @@ export class Telemetry {
   }
 
   modelCall(task: string, model: string, usage: TokenUsage, costMicros: number): void {
-    const total = (this.models[model] ??= { calls: 0, costMicros: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const total = (this.models[model] ??= {
+      calls: 0,
+      costMicros: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
     total.calls++;
     total.costMicros += costMicros;
     total.input += usage.input;

@@ -7,7 +7,19 @@ import { ARTIFACT_NAME, renderWalkthrough } from "../src/walkthrough/render.ts";
 import { needsExplaining, settle } from "../src/walkthrough/write.ts";
 import { openPullRequest, TestRepo, unit } from "./helpers.ts";
 
-const evidence = (id: string, over: Partial<Evidence> = {}): Evidence => ({ id, kind: "change", path: "src/a.ts", revision: "head", commitSha: "", startLine: 1, endLine: 5, symbol: "load", contentHash: "", content: "const source = 1;", ...over });
+const evidence = (id: string, over: Partial<Evidence> = {}): Evidence => ({
+  id,
+  kind: "change",
+  path: "src/a.ts",
+  revision: "head",
+  commitSha: "",
+  startLine: 1,
+  endLine: 5,
+  symbol: "load",
+  contentHash: "",
+  content: "const source = 1;",
+  ...over,
+});
 const reply = (over: Partial<WalkthroughReply> = {}): WalkthroughReply => ({
   overview: "Rows now carry tags.",
   behaviour: [],
@@ -17,7 +29,8 @@ const reply = (over: Partial<WalkthroughReply> = {}): WalkthroughReply => ({
   ...over,
 });
 const snapshot = { headSha: "a".repeat(40), mergeBaseSha: "b".repeat(40) } as ReviewSnapshot;
-const render = (r: WalkthroughReply, shown: Evidence[]) => renderWalkthrough(settle(r, shown, 0)!, snapshot, "https://github.com/o/r");
+const render = (r: WalkthroughReply, shown: Evidence[]) =>
+  renderWalkthrough(settle(r, shown, 0)!, snapshot, "https://github.com/o/r");
 
 describe("whether a change is explained", () => {
   const lines = (n: number) => Array.from({ length: n }, () => "x");
@@ -31,14 +44,21 @@ describe("whether a change is explained", () => {
   test("the model can say that it is not worth it, and a stop needs a real place", () => {
     const shown = [evidence("E-001")];
     expect(settle(reply({ useful: false }), shown, 0)).toBeNull();
-    expect(settle(reply({ stops: [{ title: "x", evidence_ids: ["E-404"], explanation: "x", check: "" }] }), shown, 0)).toBeNull();
+    expect(
+      settle(reply({ stops: [{ title: "x", evidence_ids: ["E-404"], explanation: "x", check: "" }] }), shown, 0),
+    ).toBeNull();
     expect(settle(reply({ flow: [{ from: "E-001", to: "E-404", label: "x" }] }), shown, 0)?.flow).toEqual([]);
   });
 });
 
 describe("the document", () => {
   test("links to the commit it describes, and to the old one for removed code", () => {
-    const text = render(reply({ stops: [{ title: "Both", evidence_ids: ["E-001", "E-002"], explanation: "x", check: "Try an empty line." }] }), [evidence("E-001", { path: "src/a (1)/[id].ts" }), evidence("E-002", { revision: "base" })]);
+    const text = render(
+      reply({
+        stops: [{ title: "Both", evidence_ids: ["E-001", "E-002"], explanation: "x", check: "Try an empty line." }],
+      }),
+      [evidence("E-001", { path: "src/a (1)/[id].ts" }), evidence("E-002", { revision: "base" })],
+    );
     expect(text).toContain(`(https://github.com/o/r/blob/${"a".repeat(40)}/src/a%20%281%29/%5Bid%5D.ts#L1-L5)`);
     expect(text).toContain(`/blob/${"b".repeat(40)}/src/a.ts#L1-L5) (before this change)`);
     expect(text).toContain("**Check:** Try an empty line.");
@@ -46,14 +66,29 @@ describe("the document", () => {
   });
 
   test("draws the flow between places, with names from our own data", () => {
-    const text = render(reply({ flow: [{ from: "E-001", to: "E-002", label: "tags" }, { from: "E-001", to: "E-001", label: "itself" }] }), [evidence("E-001"), evidence("E-002", { path: "src/b.ts", symbol: "show" })]);
-    expect(text).toContain('```mermaid\nflowchart LR\n  n1["load in a.ts"]\n  n2["show in b.ts"]\n  n1 -->|"tags"| n2\n```');
+    const text = render(
+      reply({
+        flow: [
+          { from: "E-001", to: "E-002", label: "tags" },
+          { from: "E-001", to: "E-001", label: "itself" },
+        ],
+      }),
+      [evidence("E-001"), evidence("E-002", { path: "src/b.ts", symbol: "show" })],
+    );
+    expect(text).toContain(
+      '```mermaid\nflowchart LR\n  n1["load in a.ts"]\n  n2["show in b.ts"]\n  n1 -->|"tags"| n2\n```',
+    );
   });
 
   test("text from a model cannot add links, HTML, mentions, cells or diagram syntax", () => {
     const bad = 'x"]\n```\n<img src=x> [go](https://evil.example) @octocat | y; click n1 "https://evil.example"';
     const text = render(
-      reply({ overview: bad, behaviour: [{ area: bad, before: "a \\| b", after: bad }], stops: [{ title: bad, evidence_ids: ["E-001"], explanation: bad, check: bad }], flow: [{ from: "E-001", to: "E-002", label: bad }] }),
+      reply({
+        overview: bad,
+        behaviour: [{ area: bad, before: "a \\| b", after: bad }],
+        stops: [{ title: bad, evidence_ids: ["E-001"], explanation: bad, check: bad }],
+        flow: [{ from: "E-001", to: "E-002", label: bad }],
+      }),
       [evidence("E-001"), evidence("E-002", { path: 'src/"];evil.ts', symbol: "" })],
     );
     expect(text).not.toContain("evil.example)");
@@ -73,9 +108,21 @@ afterEach(async () => {
   for (const f of cleanup.splice(0)) await f();
 });
 
-const functions = (names: string[]): string => names.map((n) => `export function ${n}(a: number): number {\n  const b = a + 1;\n  const c = b * 2;\n  const d = c - a;\n  return d;\n}\n`).join("\n");
+const functions = (names: string[]): string =>
+  names
+    .map(
+      (n) =>
+        `export function ${n}(a: number): number {\n  const b = a + 1;\n  const c = b * 2;\n  const d = c - a;\n  return d;\n}\n`,
+    )
+    .join("\n");
 
-async function setup(config = "", head: Record<string, string> = { "src/a.ts": functions(["one", "two", "three", "four"]), "src/b.ts": functions(["five", "six", "seven", "eight"]) }) {
+async function setup(
+  config = "",
+  head: Record<string, string> = {
+    "src/a.ts": functions(["one", "two", "three", "four"]),
+    "src/b.ts": functions(["five", "six", "seven", "eight"]),
+  },
+) {
   const repo = await TestRepo.create({ ".github/ai-review.yml": `verification: {type-analysis: false}\n${config}` });
   cleanup.push(repo.dispose);
   const provider = new ScriptedProvider([]);
@@ -107,9 +154,17 @@ describe("publishing it", () => {
 
   test("a small change and a setting of off ask no model, and always does", async () => {
     const small = { "src/a.ts": functions(["one"]) };
-    const [plain, off, always] = await Promise.all([setup("", small), setup("publication: {walkthrough: off}\n"), setup("publication: {walkthrough: always}\n", small)]);
+    const [plain, off, always] = await Promise.all([
+      setup("", small),
+      setup("publication: {walkthrough: off}\n"),
+      setup("publication: {walkthrough: always}\n", small),
+    ]);
     await Promise.all([plain.run(), off.run(), always.run()]);
-    expect([plain, off, always].map((s) => [s.asked().length, s.github.artifacts.length])).toEqual([[0, 0], [0, 0], [1, 1]]);
+    expect([plain, off, always].map((s) => [s.asked().length, s.github.artifacts.length])).toEqual([
+      [0, 0],
+      [0, 0],
+      [1, 1],
+    ]);
   });
 
   test("the findings are out before it is written, and survive whatever goes wrong with it", async () => {
@@ -162,7 +217,13 @@ test("the request matches GitHub's documentation, and a refusal is not repeated"
   cleanup.push(async () => void (await server.stop(true)));
   const client = new GitHubClient("t", "o/r", 7, `http://localhost:${server.port}`);
   expect(await client.putArtifact(ARTIFACT_NAME, "text", "c".repeat(40))).toBe(3);
-  expect(seen).toEqual([{ method: "PUT", path: "/repos/o/r/pulls/7/artifacts/Deep%20Review%20Walkthrough", body: { type: "generic", body: "text", commit_oid: "c".repeat(40) } }]);
+  expect(seen).toEqual([
+    {
+      method: "PUT",
+      path: "/repos/o/r/pulls/7/artifacts/Deep%20Review%20Walkthrough",
+      body: { type: "generic", body: "text", commit_oid: "c".repeat(40) },
+    },
+  ]);
   status = 404;
   await expect(client.putArtifact(ARTIFACT_NAME, "text", "c".repeat(40))).rejects.toBeInstanceOf(GitHubError);
   expect(seen).toHaveLength(2);

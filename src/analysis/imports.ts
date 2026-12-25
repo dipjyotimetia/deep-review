@@ -4,7 +4,8 @@ import type { LineRange } from "../contracts.ts";
 const MAX_SCANNED = 300;
 const MAX_LINES = 80;
 /** Only at the start of a line. An import inside a function belongs to that function. */
-const IMPORT = /^(import\b|from\s+[\w.]+\s+import\b|(pub(\([^)]*\))?\s+)?use\s+[\w:{]|using\s+[\w.]+|#\s*include\b|require(_relative)?\b|(const|let|var)\s+.+=\s*require\(|export\s+.*\bfrom\s)/;
+const IMPORT =
+  /^(import\b|from\s+[\w.]+\s+import\b|(pub(\([^)]*\))?\s+)?use\s+[\w:{]|using\s+[\w.]+|#\s*include\b|require(_relative)?\b|(const|let|var)\s+.+=\s*require\(|export\s+.*\bfrom\s)/;
 
 export interface Imports {
   range: LineRange;
@@ -32,7 +33,11 @@ export function importsOf(source: string): Imports | null {
   if (start === 0) return null;
   const sources = statements.flatMap((s) => {
     const quoted = [...s.matchAll(/["'`<]([^"'`<>\s]+)["'`>]/g)].map((m) => m[1]!);
-    return quoted.length > 0 ? quoted : [...s.matchAll(/[\w]+(?:(?:\.|::)\w+)*/g)].map((m) => m[0]).filter((w) => !/^(import|from|use|using|pub|static|as)$/.test(w));
+    return quoted.length > 0
+      ? quoted
+      : [...s.matchAll(/[\w]+(?:(?:\.|::)\w+)*/g)]
+          .map((m) => m[0])
+          .filter((w) => !/^(import|from|use|using|pub|static|as)$/.test(w));
   });
   return { range: { start, end }, sources: [...new Set(sources)] };
 }
@@ -42,8 +47,13 @@ export function isImported(path: string, from: string, sources: string[]): boole
   const stem = path.replace(/\.\w+$/, "").replace(/\/(index|mod|__init__)$/, "");
   const folder = posix.dirname(path);
   return sources.some((source) => {
-    if (source.startsWith(".") && source.includes("/")) return posix.join(posix.dirname(from), source.replace(/\.[cm]?[jt]sx?$/, "")) === stem;
-    const last = source.replace(/\.\w{1,3}$/, "").split(/[./]|::/).filter(Boolean).at(-1);
+    if (source.startsWith(".") && source.includes("/"))
+      return posix.join(posix.dirname(from), source.replace(/\.[cm]?[jt]sx?$/, "")) === stem;
+    const last = source
+      .replace(/\.\w{1,3}$/, "")
+      .split(/[./]|::/)
+      .filter(Boolean)
+      .at(-1);
     return last !== undefined && [stem, folder].some((p) => p === last || p.endsWith(`/${last}`));
   });
 }

@@ -7,12 +7,17 @@ import { bm25 } from "../src/retrieval/bm25.ts";
 import { WordIndex } from "../src/retrieval/word-index.ts";
 import { TestRepo, unit } from "./helpers.ts";
 
-const names = async (source: string, language: string) => (await extractSymbols(source, language)).map((s) => `${s.qualified}:${s.range.start}-${s.range.end}`);
+const names = async (source: string, language: string) =>
+  (await extractSymbols(source, language)).map((s) => `${s.qualified}:${s.range.start}-${s.range.end}`);
 
 describe("symbols", () => {
   test.each([
     ["go", "package a\ntype T struct{}\nfunc (t *T) Run() {\n}\nfunc main() {}\n", ["T:2-2", "T.Run:3-4", "main:5-5"]],
-    ["typescript", "class A {\n  run() {\n    const x = 1;\n  }\n}\nexport const f = () => {\n};\nconst LIMIT = 3;\n", ["A:1-5", "A.run:2-4", "f:6-7", "LIMIT:8-8"]],
+    [
+      "typescript",
+      "class A {\n  run() {\n    const x = 1;\n  }\n}\nexport const f = () => {\n};\nconst LIMIT = 3;\n",
+      ["A:1-5", "A.run:2-4", "f:6-7", "LIMIT:8-8"],
+    ],
     ["tsx", "export function App() {\n  return <p/>;\n}\n", ["App:1-3"]],
     ["python", "class A:\n    def run(self):\n        pass\n", ["A:1-3", "A.run:2-3"]],
     ["rust", "struct S;\nimpl S {\n  fn run(&self) {}\n}\n", ["S:1-1", "S:2-4", "S.run:3-3"]],
@@ -24,7 +29,9 @@ describe("symbols", () => {
   });
 
   test("the innermost definition wins", async () => {
-    expect(enclosing(await extractSymbols("class A:\n    def run(self):\n        pass\n", "python"), 3)?.qualified).toBe("A.run");
+    expect(
+      enclosing(await extractSymbols("class A:\n    def run(self):\n        pass\n", "python"), 3)?.qualified,
+    ).toBe("A.run");
   });
 
   test("hostile nesting and broken syntax do not crash", async () => {
@@ -35,7 +42,8 @@ describe("symbols", () => {
 });
 
 describe("risk", () => {
-  const risk = (over: Partial<Parameters<typeof assessRisk>[0]>) => assessRisk({ path: "a.go", language: "go", addedLines: [], removedLines: [], isTest: false, ...over });
+  const risk = (over: Partial<Parameters<typeof assessRisk>[0]>) =>
+    assessRisk({ path: "a.go", language: "go", addedLines: [], removedLines: [], isTest: false, ...over });
   test.each([
     ["removed lock", { removedLines: ["\tc.mu.Lock()"] }],
     ["removed error check", { removedLines: ["\tif err != nil {"] }],
@@ -59,7 +67,20 @@ describe("static rules", () => {
       unitId: "U-001",
       truncated: false,
       context: [],
-      change: [{ id: "E-001", kind: "change", path, revision: "head", commitSha: "", startLine: 1, endLine: 9, symbol: "", contentHash: "", content: addedLines.join("\n") }],
+      change: [
+        {
+          id: "E-001",
+          kind: "change",
+          path,
+          revision: "head",
+          commitSha: "",
+          startLine: 1,
+          endLine: 9,
+          symbol: "",
+          contentHash: "",
+          content: addedLines.join("\n"),
+        },
+      ],
     }).map((f) => f.origin);
 
   test("fire on new lines only", () => {
@@ -76,7 +97,11 @@ describe("static rules", () => {
 });
 
 test("bm25 prefers the document that shares rare terms", () => {
-  const [a, b, c] = bm25("retryCharge idempotency", ["func retryCharge(idempotencyKey)", "func render(page)", "func charge(page)"]);
+  const [a, b, c] = bm25("retryCharge idempotency", [
+    "func retryCharge(idempotencyKey)",
+    "func render(page)",
+    "func charge(page)",
+  ]);
   expect(a).toBe(1);
   expect(b).toBe(0);
   expect(c!).toBeLessThan(1);

@@ -23,7 +23,12 @@ export async function verifyStructure(c: Candidate, ctx: VerifierContext): Promi
   const fail = (gate: string, reason: string): GateResult => ({ ok: false, gate, reason });
 
   if (!ctx.config.categories[c.category]) return fail("category", `category ${c.category} is disabled`);
-  for (const [name, text] of Object.entries({ title: c.title, claim: c.claim, trigger: c.triggerCondition, impact: c.impact })) {
+  for (const [name, text] of Object.entries({
+    title: c.title,
+    claim: c.claim,
+    trigger: c.triggerCondition,
+    impact: c.impact,
+  })) {
     if (text.trim().length < 3) return fail("schema", `${name} is empty`);
   }
 
@@ -33,7 +38,8 @@ export async function verifyStructure(c: Candidate, ctx: VerifierContext): Promi
 
   const shown = ctx.shown.get(c.unitId);
   for (const id of c.evidenceIds) {
-    if (!ctx.store.get(id) || !shown?.has(id)) return fail("evidence", `cites ${safeId(id)}, which was not in the evidence`);
+    if (!ctx.store.get(id) || !shown?.has(id))
+      return fail("evidence", `cites ${safeId(id)}, which was not in the evidence`);
     if (!(await ctx.store.verify(id))) return fail("evidence", `${id} no longer matches the commit`);
   }
 
@@ -42,7 +48,8 @@ export async function verifyStructure(c: Candidate, ctx: VerifierContext): Promi
   if (!anchored.ok) return fail("anchor", anchored.reason);
 
   for (const symbol of c.symbols.slice(0, 20)) {
-    if (!(await ctx.retriever.exists(symbol))) return fail("symbol", `names a symbol that does not exist in either revision`);
+    if (!(await ctx.retriever.exists(symbol)))
+      return fail("symbol", `names a symbol that does not exist in either revision`);
   }
 
   return {

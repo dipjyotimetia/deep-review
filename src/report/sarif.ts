@@ -2,7 +2,12 @@ import type { ApprovedFinding, Severity } from "../contracts.ts";
 import { redactSecrets, revealInvisible } from "../security/text.ts";
 import { ENGINE_VERSION } from "../version.ts";
 
-const LEVEL: Record<Severity, "error" | "warning" | "note"> = { critical: "error", high: "error", medium: "warning", low: "note" };
+const LEVEL: Record<Severity, "error" | "warning" | "note"> = {
+  critical: "error",
+  high: "error",
+  medium: "warning",
+  low: "note",
+};
 /** GitHub sorts security results by this number. */
 const SECURITY_SEVERITY: Record<Severity, string> = { critical: "9.5", high: "8.0", medium: "5.5", low: "2.0" };
 
@@ -18,7 +23,11 @@ export function toSarif(findings: ApprovedFinding[], headSha: string): object {
     rules.set(id, {
       id,
       shortDescription: { text: f.origin === "llm" ? `Verified ${f.category.replace("-", " ")} defect` : f.title },
-      properties: { tags: [f.category], precision: "high", ...(security ? { "security-severity": SECURITY_SEVERITY[f.finalSeverity] } : {}) },
+      properties: {
+        tags: [f.category],
+        precision: "high",
+        ...(security ? { "security-severity": SECURITY_SEVERITY[f.finalSeverity] } : {}),
+      },
     });
   }
   const ids = [...rules.keys()];
@@ -27,14 +36,25 @@ export function toSarif(findings: ApprovedFinding[], headSha: string): object {
     version: "2.1.0",
     runs: [
       {
-        tool: { driver: { name: "Deep Review", semanticVersion: ENGINE_VERSION, informationUri: "https://github.com/dipjyotimetia/deep-review", rules: [...rules.values()] } },
+        tool: {
+          driver: {
+            name: "Deep Review",
+            semanticVersion: ENGINE_VERSION,
+            informationUri: "https://github.com/dipjyotimetia/deep-review",
+            rules: [...rules.values()],
+          },
+        },
         automationDetails: { id: "deep-review/" },
         properties: { revision: headSha },
         results: findings.map((f) => ({
           ruleId: ruleOf(f),
           ruleIndex: ids.indexOf(ruleOf(f)),
           level: LEVEL[f.finalSeverity],
-          message: { text: clean(`${f.title}\n\n${f.claim}\n\nWhen it happens: ${f.triggerCondition}\nEffect: ${f.impact}\nSuggested fix: ${f.remediation}`) },
+          message: {
+            text: clean(
+              `${f.title}\n\n${f.claim}\n\nWhen it happens: ${f.triggerCondition}\nEffect: ${f.impact}\nSuggested fix: ${f.remediation}`,
+            ),
+          },
           locations: [
             {
               physicalLocation: {

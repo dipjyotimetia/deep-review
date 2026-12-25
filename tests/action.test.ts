@@ -14,12 +14,19 @@ const out = await mkdtemp(join(tmpdir(), "deep-review-e2e-"));
 afterAll(() => rm(out, { recursive: true, force: true }));
 
 test("the bundled action reviews a pull request end to end", async () => {
-  const build = Bun.spawn(["bun", "scripts/build.ts", join(out, "dist")], { cwd: join(import.meta.dir, ".."), stdout: "ignore" });
+  const build = Bun.spawn(["bun", "scripts/build.ts", join(out, "dist")], {
+    cwd: join(import.meta.dir, ".."),
+    stdout: "ignore",
+  });
   expect(await build.exited).toBe(0);
 
-  const root = await TestRepo.create({ "src/total.ts": "export function total(price: number, discount: number) {\n  return price - discount;\n}\n" });
+  const root = await TestRepo.create({
+    "src/total.ts": "export function total(price: number, discount: number) {\n  return price - discount;\n}\n",
+  });
   const base = await root.git("rev-parse", "HEAD");
-  const head = await root.commit({ "src/total.ts": "export function total(price: number, discount: number) {\n  return price;\n}\n" });
+  const head = await root.commit({
+    "src/total.ts": "export function total(price: number, discount: number) {\n  return price;\n}\n",
+  });
   await Bun.$`mkdir -p ${out}/server/o && ln -s ${root.path} ${out}/server/o/r.git`.quiet();
 
   const posted: { method: string; path: string; body: any }[] = [];
@@ -34,7 +41,16 @@ test("the bundled action reviews a pull request end to end", async () => {
       }
       if (pathname === "/repos/o/r/pulls/7") {
         const repo = { id: 1 };
-        return Response.json({ number: 7, title: "Simplify", body: null, state: "open", draft: false, labels: [], base: { ref: "main", sha: base, repo }, head: { sha: head, repo } });
+        return Response.json({
+          number: 7,
+          title: "Simplify",
+          body: null,
+          state: "open",
+          draft: false,
+          labels: [],
+          base: { ref: "main", sha: base, repo },
+          head: { sha: head, repo },
+        });
       }
       if (pathname.startsWith("/repos/o/r/compare/")) return Response.json({ merge_base_commit: { sha: base } });
       return Response.json([]);
@@ -42,7 +58,15 @@ test("the bundled action reviews a pull request end to end", async () => {
   });
 
   const scripted = new ScriptedProvider([
-    { title: "Total ignores the discount", claim: "total no longer subtracts the discount.", category: "correctness", severity: "high", anchor: { path: "src/total.ts", quote: "return price;" }, symbols: ["total"], verdict: { verified_severity: "high" } },
+    {
+      title: "Total ignores the discount",
+      claim: "total no longer subtracts the discount.",
+      category: "correctness",
+      severity: "high",
+      anchor: { path: "src/total.ts", quote: "return price;" },
+      symbols: ["total"],
+      verdict: { verified_severity: "high" },
+    },
   ]);
   const bodies: any[] = [];
   let limitedOnce = false;
@@ -53,15 +77,33 @@ test("the bundled action reviews a pull request end to end", async () => {
       if (new URL(req.url).pathname.endsWith("/count_tokens")) return Response.json({ input_tokens: 2000 });
       if (!limitedOnce) {
         limitedOnce = true;
-        return Response.json({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }, { status: 429, headers: { "retry-after": "1" } });
+        return Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+          { status: 429, headers: { "retry-after": "1" } },
+        );
       }
       bodies.push(body);
       const fields = Object.keys(body.output_config.format.schema.properties);
-      const task = fields.includes("findings") ? "generate" : fields.includes("challenges") ? "counterexample" : "judge";
-      const reply = await scripted.generate({ task, model: body.model, system: "", user: body.messages[0].content } as ModelRequest<unknown>, req.signal);
+      const task = fields.includes("findings")
+        ? "generate"
+        : fields.includes("challenges")
+          ? "counterexample"
+          : "judge";
+      const reply = await scripted.generate(
+        { task, model: body.model, system: "", user: body.messages[0].content } as ModelRequest<unknown>,
+        req.signal,
+      );
       return Response.json({
-        id: "msg_1", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_sequence: null,
-        content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text: reply.text, citations: null }],
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: body.model,
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        content: [
+          { type: "thinking", thinking: "", signature: "x" },
+          { type: "text", text: reply.text, citations: null },
+        ],
         usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       });
     },
@@ -89,14 +131,22 @@ test("the bundled action reviews a pull request end to end", async () => {
       DEEP_REVIEW_ANTHROPIC_BASE_URL: `http://localhost:${anthropic.port}`,
     },
   });
-  const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
   github.stop(true);
   anthropic.stop(true);
   await root.dispose();
 
   expect({ code, stderr }).toMatchObject({ code: 0 });
   expect(posted.map((p) => p.path)).toEqual(["/repos/o/r/pulls/7/reviews", "/repos/o/r/issues/7/comments"]);
-  expect(posted[0]!.body).toMatchObject({ commit_id: head, event: "COMMENT", comments: [{ path: "src/total.ts", line: 2, side: "RIGHT" }] });
+  expect(posted[0]!.body).toMatchObject({
+    commit_id: head,
+    event: "COMMENT",
+    comments: [{ path: "src/total.ts", line: 2, side: "RIGHT" }],
+  });
   expect(await Bun.file(`${out}/output`).text()).toMatch(/status<<[\s\S]*complete[\s\S]*findings<<[\s\S]*1/);
   expect(await Bun.file(`${out}/summary`).text()).toContain("Review complete");
 

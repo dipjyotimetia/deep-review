@@ -35,7 +35,9 @@ const SPREAD = { files: 2, units: 4, lines: 40 };
 export function needsExplaining(units: ChangeUnit[]): boolean {
   const lines = units.reduce((n, u) => n + u.addedLines.length + u.removedLines.length, 0);
   if (lines >= LONG_CHANGE) return true;
-  return new Set(units.map((u) => u.path)).size >= SPREAD.files && units.length >= SPREAD.units && lines >= SPREAD.lines;
+  return (
+    new Set(units.map((u) => u.path)).size >= SPREAD.files && units.length >= SPREAD.units && lines >= SPREAD.lines
+  );
 }
 
 export interface WriteContext {
@@ -46,7 +48,11 @@ export interface WriteContext {
 }
 
 /** Null when there is nothing worth publishing. */
-export async function writeWalkthrough(units: ChangeUnit[], bundles: Map<string, EvidenceBundle>, ctx: WriteContext): Promise<Walkthrough | null> {
+export async function writeWalkthrough(
+  units: ChangeUnit[],
+  bundles: Map<string, EvidenceBundle>,
+  ctx: WriteContext,
+): Promise<Walkthrough | null> {
   const pkg = changesOf([...units].sort(byRisk), bundles, UNITS_OF_ROOM * ctx.config.context["max-tokens-per-unit"]);
   if (pkg.units.length === 0) return null;
   const reply = await ctx.gateway.call(
@@ -67,7 +73,10 @@ export async function writeWalkthrough(units: ChangeUnit[], bundles: Map<string,
 export function settle(reply: WalkthroughReply, shown: Evidence[], sectionsLeftOut: number): Walkthrough | null {
   const places = new Map(shown.map((e) => [e.id, place(e)]));
   const stops = reply.stops
-    .map(({ evidence_ids, ...stop }) => ({ ...stop, places: [...new Set(evidence_ids)].flatMap((id) => places.get(id) ?? []).slice(0, MAX_PLACES) }))
+    .map(({ evidence_ids, ...stop }) => ({
+      ...stop,
+      places: [...new Set(evidence_ids)].flatMap((id) => places.get(id) ?? []).slice(0, MAX_PLACES),
+    }))
     .filter((s) => s.places.length > 0 && s.title.trim() && s.explanation.trim())
     .slice(0, MAX_STOPS);
   if (!reply.useful || !reply.overview.trim() || stops.length === 0) return null;
@@ -75,7 +84,19 @@ export function settle(reply: WalkthroughReply, shown: Evidence[], sectionsLeftO
     const [a, b] = [places.get(from), places.get(to)];
     return a && b ? [{ from: a, to: b, label }] : [];
   });
-  return { overview: reply.overview, behaviour: reply.behaviour.slice(0, MAX_ROWS), stops, flow: flow.slice(0, MAX_STEPS), sectionsLeftOut };
+  return {
+    overview: reply.overview,
+    behaviour: reply.behaviour.slice(0, MAX_ROWS),
+    stops,
+    flow: flow.slice(0, MAX_STEPS),
+    sectionsLeftOut,
+  };
 }
 
-const place = ({ path, revision, startLine, endLine, symbol }: Evidence): Place => ({ path, revision, startLine, endLine, symbol });
+const place = ({ path, revision, startLine, endLine, symbol }: Evidence): Place => ({
+  path,
+  revision,
+  startLine,
+  endLine,
+  symbol,
+});

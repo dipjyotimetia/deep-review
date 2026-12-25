@@ -20,7 +20,10 @@ const FindingMark = z.object({
   category: z.enum(CATEGORIES),
   text: z.string(),
   /** Commit that the finding was verified against. */
-  head: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
+  head: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
   /** Commit in which a later review found it fixed. */
   fixed: z.string().optional(),
   /** Settled without a fix. It is not checked again, and not reported again either. */
@@ -40,7 +43,10 @@ const SummaryMark = z.object({
   policy: z.string().optional(),
   complete: z.boolean(),
   /** Keys of the units that need no further look. Missing when that is all of them. */
-  done: z.string().regex(/^[0-9a-f]*$/).optional(),
+  done: z
+    .string()
+    .regex(/^[0-9a-f]*$/)
+    .optional(),
   /** What the judge turned down, so that nobody pays for the same proposal twice. */
   rejected: z.array(z.object({ unit: z.string(), fp: z.string(), text: z.string() })).optional(),
 });
@@ -147,7 +153,12 @@ export interface Feedback {
   down: number;
 }
 
-export function feedbackOn(comments: Comment[], bot: string, settled: ReadonlySet<number>, replies: ReadonlyMap<number, Response>): Feedback {
+export function feedbackOn(
+  comments: Comment[],
+  bot: string,
+  settled: ReadonlySet<number>,
+  replies: ReadonlyMap<number, Response>,
+): Feedback {
   const out: Feedback = { reported: 0, fixed: 0, resolved: 0, wontFix: 0, rejected: 0, withdrawn: 0, up: 0, down: 0 };
   for (const c of comments) {
     const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;

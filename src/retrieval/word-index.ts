@@ -20,10 +20,20 @@ export class WordIndex {
   ) {}
 
   /** When the repository does not fit, the files closest to the change are indexed. */
-  static async build(repo: GitRepo, sha: string, near: string[], excluded: (path: string) => boolean): Promise<WordIndex> {
+  static async build(
+    repo: GitRepo,
+    sha: string,
+    near: string[],
+    excluded: (path: string) => boolean,
+  ): Promise<WordIndex> {
     const changed = new Set(near);
     const folders = new Set(near.flatMap(ancestors));
-    const closeness = (path: string): number => (changed.has(path) ? 1000 : (ancestors(path).find((a) => folders.has(a))?.split("/").length ?? 0));
+    const closeness = (path: string): number =>
+      changed.has(path)
+        ? 1000
+        : (ancestors(path)
+            .find((a) => folders.has(a))
+            ?.split("/").length ?? 0);
     const candidates = [...(await repo.tree(sha)).values()]
       .filter((e) => e.size <= MAX_FILE_BYTES && !NOT_CODE.has(languageOf(e.path)) && !excluded(e.path))
       .map((e) => ({ ...e, near: closeness(e.path) }))

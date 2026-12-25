@@ -7,7 +7,14 @@ const SCHEMA_NAME = "reply";
 
 const client = (apiKey: string, baseURL?: string) =>
   // Retries belong to the gateway, which has to pay for them. The other options would be read from the environment.
-  new OpenAI({ apiKey, baseURL: baseURL ?? "https://api.openai.com/v1", organization: null, project: null, timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 });
+  new OpenAI({
+    apiKey,
+    baseURL: baseURL ?? "https://api.openai.com/v1",
+    organization: null,
+    project: null,
+    timeout: REQUEST_TIMEOUT_MS,
+    maxRetries: 0,
+  });
 
 export class OpenAIProvider implements ModelProvider {
   readonly name = "openai";
@@ -19,13 +26,23 @@ export class OpenAIProvider implements ModelProvider {
 
   async generate<T>(request: ModelRequest<T>, signal: AbortSignal): Promise<ModelReply> {
     try {
-      const r = await this.client.responses.create({ ...this.body(request), max_output_tokens: request.maxOutputTokens, store: false }, { signal });
-      const refused = r.output.some((item) => item.type === "message" && item.content.some((c) => c.type === "refusal"));
+      const r = await this.client.responses.create(
+        { ...this.body(request), max_output_tokens: request.maxOutputTokens, store: false },
+        { signal },
+      );
+      const refused = r.output.some(
+        (item) => item.type === "message" && item.content.some((c) => c.type === "refusal"),
+      );
       const cached = r.usage?.input_tokens_details.cached_tokens ?? 0;
       const written = r.usage?.input_tokens_details.cache_write_tokens ?? 0;
       return {
         text: r.output_text,
-        stop: refused || r.incomplete_details?.reason === "content_filter" ? "refused" : r.status === "completed" ? "complete" : "truncated",
+        stop:
+          refused || r.incomplete_details?.reason === "content_filter"
+            ? "refused"
+            : r.status === "completed"
+              ? "complete"
+              : "truncated",
         usage: {
           input: Math.max(0, (r.usage?.input_tokens ?? 0) - cached - written),
           // Includes reasoning.
@@ -41,7 +58,8 @@ export class OpenAIProvider implements ModelProvider {
 
   async countTokens<T>(request: ModelRequest<T>, signal: AbortSignal): Promise<number> {
     try {
-      return (await this.client.responses.inputTokens.count(this.body(request), { signal, timeout: 15_000 })).input_tokens;
+      return (await this.client.responses.inputTokens.count(this.body(request), { signal, timeout: 15_000 }))
+        .input_tokens;
     } catch (error) {
       throw toProviderError(error);
     }
@@ -83,12 +101,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
         { signal },
       );
       const choice = r.choices[0];
-      if (!r.usage) throw new ProviderError("The server did not report token usage, so its cost is unknown", "ambiguous", false);
+      if (!r.usage)
+        throw new ProviderError("The server did not report token usage, so its cost is unknown", "ambiguous", false);
       const cached = r.usage.prompt_tokens_details?.cached_tokens ?? 0;
       return {
         text: withoutFence(choice?.message.content ?? ""),
-        stop: choice?.message.refusal || choice?.finish_reason === "content_filter" ? "refused" : choice?.finish_reason === "stop" ? "complete" : "truncated",
-        usage: { input: r.usage.prompt_tokens - cached, output: r.usage.completion_tokens, cacheRead: cached, cacheWrite: 0 },
+        stop:
+          choice?.message.refusal || choice?.finish_reason === "content_filter"
+            ? "refused"
+            : choice?.finish_reason === "stop"
+              ? "complete"
+              : "truncated",
+        usage: {
+          input: r.usage.prompt_tokens - cached,
+          output: r.usage.completion_tokens,
+          cacheRead: cached,
+          cacheWrite: 0,
+        },
       };
     } catch (error) {
       throw toProviderError(error);
@@ -102,16 +131,19 @@ export class OpenAICompatibleProvider implements ModelProvider {
 }
 
 /** Models without enforced schemas like to wrap JSON in a code block. */
-export const withoutFence = (text: string): string => /^\s*```(?:json)?\s*\n([\s\S]*?)\n?```\s*$/.exec(text)?.[1] ?? text;
+export const withoutFence = (text: string): string =>
+  /^\s*```(?:json)?\s*\n([\s\S]*?)\n?```\s*$/.exec(text)?.[1] ?? text;
 
 function toProviderError(error: unknown): ProviderError {
   if (error instanceof ProviderError) return error;
   if (error instanceof OpenAI.APIUserAbortError) return new ProviderError("Request cancelled", "ambiguous", false);
-  if (error instanceof OpenAI.APIConnectionTimeoutError) return new ProviderError("Request timed out", "ambiguous", true);
+  if (error instanceof OpenAI.APIConnectionTimeoutError)
+    return new ProviderError("Request timed out", "ambiguous", true);
   if (error instanceof OpenAI.APIConnectionError) return new ProviderError("Connection lost", "ambiguous", true);
   if (error instanceof OpenAI.APIError && typeof error.status === "number") {
     // An empty account is reported as a rate limit, but waiting does not help.
-    if (error.code === "insufficient_quota") return new ProviderError("The account has no credit left", "unbilled", false);
+    if (error.code === "insufficient_quota")
+      return new ProviderError("The account has no credit left", "unbilled", false);
     return statusError(error.status, Number(error.headers?.get("retry-after")));
   }
   return new ProviderError(`Unexpected provider failure (${(error as Error)?.name ?? "unknown"})`, "ambiguous", false);

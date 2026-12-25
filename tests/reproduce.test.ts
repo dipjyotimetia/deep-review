@@ -28,27 +28,73 @@ async function reviewed() {
   cleanup.push(repo.dispose);
   const baseSha = await repo.git("rev-parse", "HEAD");
   const headSha = await repo.commit({ "src/total.ts": BASE.replace("price - discount", "price") });
-  const github = new FakeGitHub({ number: 7, title: "", body: "", state: "open", draft: false, baseRef: "main", baseSha, headSha, baseRepoId: 1, headRepoId: 1, labels: [], isPublic: false }, async () => baseSha);
+  const github = new FakeGitHub(
+    {
+      number: 7,
+      title: "",
+      body: "",
+      state: "open",
+      draft: false,
+      baseRef: "main",
+      baseSha,
+      headSha,
+      baseRepoId: 1,
+      headRepoId: 1,
+      labels: [],
+      isPublic: false,
+    },
+    async () => baseSha,
+  );
   const provider = new ScriptedProvider(
-    [{ title: "Total ignores the discount", claim: "total returns the price.", category: "correctness", severity: "high", anchor: { path: "src/total.ts", quote: "return price;" }, verdict: { verified_severity: "high" } }],
+    [
+      {
+        title: "Total ignores the discount",
+        claim: "total returns the price.",
+        category: "correctness",
+        severity: "high",
+        anchor: { path: "src/total.ts", quote: "return price;" },
+        verdict: { verified_severity: "high" },
+      },
+    ],
     TEST,
   );
   const outcome = await reviewPullRequest({
-    github, repository: "o/r", gitRemote: `file://${repo.path}`, webUrl: "https://github.com/o/r", gitToken: null, configPath: ".github/ai-review.yml", overrides: {}, bot: "github-actions[bot]",
-    dryRun: false, force: false, telemetry: new Telemetry("error"), signal, createProvider: () => provider,
+    github,
+    repository: "o/r",
+    gitRemote: `file://${repo.path}`,
+    webUrl: "https://github.com/o/r",
+    gitToken: null,
+    configPath: ".github/ai-review.yml",
+    overrides: {},
+    bot: "github-actions[bot]",
+    dryRun: false,
+    force: false,
+    telemetry: new Telemetry("error"),
+    signal,
+    createProvider: () => provider,
   });
   return { repo, github, plan: outcome.plan! };
 }
 const results = (plan: Plan, over: Partial<Results["results"][number]> = {}): Results => ({
   version: 1,
   plan: planDigest(plan),
-  results: [{ fingerprint: plan.tests[0]!.fingerprint, base: ["passed", "passed"], head: ["failed", "failed"], ...over }],
+  results: [
+    { fingerprint: plan.tests[0]!.fingerprint, base: ["passed", "passed"], head: ["failed", "failed"], ...over },
+  ],
 });
 
 describe("the plan and the confirmation", () => {
   test("the plan is bound to both commits, and what runs comes from the base branch", async () => {
     const { github, plan } = await reviewed();
-    expect(PlanSchema.parse(plan)).toMatchObject({ repository: "o/r", pullRequest: 7, baseSha: github.pr.baseSha, headSha: github.pr.headSha, image: IMAGE, command: ["bun", "test", "./{test}"], tests: [{ content: TEST }] });
+    expect(PlanSchema.parse(plan)).toMatchObject({
+      repository: "o/r",
+      pullRequest: 7,
+      baseSha: github.pr.baseSha,
+      headSha: github.pr.headSha,
+      image: IMAGE,
+      command: ["bun", "test", "./{test}"],
+      tests: [{ content: TEST }],
+    });
     expect(plan.tests[0]!.path).toBe(`tests/deep-review-${plan.tests[0]!.fingerprint.slice(0, 8)}.test.ts`);
   });
 
@@ -74,7 +120,8 @@ describe("the plan and the confirmation", () => {
       { ...good, plan: "b".repeat(64) },
       { ...good, results: [...good.results, ...good.results] },
     ];
-    for (const r of attempts) expect(await confirmFindings(github, plan, r, "github-actions[bot]")).toMatchObject({ confirmed: 0 });
+    for (const r of attempts)
+      expect(await confirmFindings(github, plan, r, "github-actions[bot]")).toMatchObject({ confirmed: 0 });
     github.pr.headSha = "c".repeat(40);
     expect(await confirmFindings(github, plan, good, "github-actions[bot]")).toMatchObject({ confirmed: 0 });
     expect(github.inline[0]!.body).toBe(before);
@@ -104,7 +151,9 @@ describe.skipIf(!hasDocker)("the sandbox, with real Docker", () => {
   test("a test that shows the defect passes on the base and fails on the head", async () => {
     const { repo, plan } = await reviewed();
     const { results, log } = await run(repo, plan);
-    expect(results, log()).toEqual([{ fingerprint: plan.tests[0]!.fingerprint, base: ["passed", "passed"], head: ["failed", "failed"] }]);
+    expect(results, log()).toEqual([
+      { fingerprint: plan.tests[0]!.fingerprint, base: ["passed", "passed"], head: ["failed", "failed"] },
+    ]);
   }, 120_000);
 
   test("the bundled entry point runs a plan, and hides what the test prints from the runner", async () => {
@@ -116,13 +165,29 @@ describe.skipIf(!hasDocker)("the sandbox, with real Docker", () => {
     const changed = { ...plan, tests: [{ ...plan.tests[0]!, content: noisy }] };
     await Bun.write(join(dir, "plan.json"), JSON.stringify(changed));
     await Bun.write(join(dir, "output"), "");
-    const env = { PATH: process.env.PATH!, HOME: dir, DOCKER_HOST: process.env.DOCKER_HOST ?? "", RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "output"), GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: `file://${dir}`, DEEP_REVIEW_PLAN_PATH: join(dir, "plan.json") };
-    const proc = Bun.spawn([process.execPath, "dist/reproduce.js", "run"], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe" });
+    const env = {
+      PATH: process.env.PATH!,
+      HOME: dir,
+      DOCKER_HOST: process.env.DOCKER_HOST ?? "",
+      RUNNER_TEMP: dir,
+      GITHUB_OUTPUT: join(dir, "output"),
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_SERVER_URL: `file://${dir}`,
+      DEEP_REVIEW_PLAN_PATH: join(dir, "plan.json"),
+    };
+    const proc = Bun.spawn([process.execPath, "dist/reproduce.js", "run"], {
+      cwd: join(import.meta.dir, ".."),
+      env,
+      stdout: "pipe",
+    });
     const log = await new Response(proc.stdout).text();
     expect(await proc.exited, log).toBe(0);
     expect(await Bun.file(join(dir, "output")).text()).toContain("results-path");
     const written = ResultsSchema.parse(await Bun.file(join(dir, "deep-review-results.json")).json());
-    expect(written).toMatchObject({ plan: planDigest(changed), results: [{ base: ["passed", "passed"], head: ["failed", "failed"] }] });
+    expect(written).toMatchObject({
+      plan: planDigest(changed),
+      results: [{ base: ["passed", "passed"], head: ["failed", "failed"] }],
+    });
     expect(log.indexOf("::stop-commands::")).toBeLessThan(log.indexOf("::set-output"));
     expect(log.indexOf("::stop-commands::")).toBeGreaterThanOrEqual(0);
   }, 120_000);
@@ -154,7 +219,10 @@ test("probe", async () => {
     const { repo, plan } = await reviewed();
     const hang = { ...plan, timeoutSeconds: 5, command: ["sh", "-c", "sleep 60", "{test}"] };
     expect((await run(repo, hang)).results[0]).toMatchObject({ base: ["error"], head: [] });
-    expect((await run(repo, { ...plan, command: ["no-such-command", "{test}"] })).results[0]).toMatchObject({ base: ["error"], head: [] });
+    expect((await run(repo, { ...plan, command: ["no-such-command", "{test}"] })).results[0]).toMatchObject({
+      base: ["error"],
+      head: [],
+    });
     expect(Bun.spawnSync(["docker", "ps", "-q"]).stdout.toString()).toBe("");
   }, 120_000);
 

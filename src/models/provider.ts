@@ -7,7 +7,18 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ModelRequest<T> {
   /** What the call is for. Used in metrics and by the scripted provider. */
-  task: "generate" | "direct-review" | "overview" | "counterexample" | "judge" | "second-judge" | "rerank" | "revalidate" | "reproduce" | "explain" | "match";
+  task:
+    | "generate"
+    | "direct-review"
+    | "overview"
+    | "counterexample"
+    | "judge"
+    | "second-judge"
+    | "rerank"
+    | "revalidate"
+    | "reproduce"
+    | "explain"
+    | "match";
   provider: ProviderId;
   model: string;
   effort: Effort;
@@ -54,7 +65,8 @@ export class ProviderError extends Error {
 /** For providers that only tell us an HTTP status. Bodies can quote the request, so they are never kept. */
 export function statusError(status: number, retryAfterSeconds = 0): ProviderError {
   if (status === 401 || status === 403) return new ProviderError("The API key was rejected", "unbilled", false);
-  if (status === 429) return new ProviderError("Rate limited", "unbilled", true, retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : null);
+  if (status === 429)
+    return new ProviderError("Rate limited", "unbilled", true, retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : null);
   if (status >= 500) return new ProviderError(`Provider error ${status}`, "ambiguous", true);
   return new ProviderError(`Provider error ${status}`, "unbilled", false);
 }

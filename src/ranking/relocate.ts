@@ -31,7 +31,8 @@ export async function relocate(known: KnownFinding[], repo: GitRepo, headSha: st
       continue;
     }
     // A force push can make the old commit disappear.
-    if (!diffs.has(k.head)) diffs.set(k.head, (await repo.tryFetch(k.head)) ? parseDiff(await repo.diff(k.head, headSha)) : null);
+    if (!diffs.has(k.head))
+      diffs.set(k.head, (await repo.tryFetch(k.head)) ? parseDiff(await repo.diff(k.head, headSha)) : null);
     const files = diffs.get(k.head);
     const file = files?.find((f) => f.oldPath === k.path);
     if (!files) out.push({ ...k, line: GONE });

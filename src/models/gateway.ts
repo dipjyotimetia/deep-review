@@ -58,21 +58,30 @@ export class ModelGateway {
       // The last request of a review often finds less money than its full limit needs. A lower limit keeps the
       // reservation honest and still gets an answer. Usually that request is the second opinion on a critical finding.
       const reservation = await this.budget.reserve(cost(wanted), phase, this.signal, cost(least));
-      const granted = reservation.micros === cost(wanted) ? wanted : Math.max(least, Math.min(wanted, prices.affordableOutput(request.model, promptTokens, reservation.micros, caching)));
+      const granted =
+        reservation.micros === cost(wanted)
+          ? wanted
+          : Math.max(
+              least,
+              Math.min(wanted, prices.affordableOutput(request.model, promptTokens, reservation.micros, caching)),
+            );
       let reply;
       try {
         reply = await this.provider.generate({ ...request, maxOutputTokens: granted }, this.signal);
       } catch (error) {
-        const failure = error instanceof ProviderError ? error : new ProviderError("Provider crashed", "ambiguous", false);
+        const failure =
+          error instanceof ProviderError ? error : new ProviderError("Provider crashed", "ambiguous", false);
         if (failure.billing === "unbilled") this.budget.cancel(reservation);
         else {
           this.budget.retain(reservation);
           if (subscription) this.telemetry.subscriptionMicros += reservation.micros;
         }
         this.telemetry.count("review_llm_errors_total");
-        if (!failure.retryable || attempt >= MAX_ATTEMPTS || this.signal.aborted) throw new ModelUnavailable(failure.message);
+        if (!failure.retryable || attempt >= MAX_ATTEMPTS || this.signal.aborted)
+          throw new ModelUnavailable(failure.message);
         const backoff = failure.retryAfterMs ?? this.backoffMs * 2 ** (attempt - 1) * (0.5 + Math.random());
-        if (backoff > MAX_BACKOFF_MS) throw new ModelUnavailable(`${failure.message}; the provider asked for a longer wait than a review allows`);
+        if (backoff > MAX_BACKOFF_MS)
+          throw new ModelUnavailable(`${failure.message}; the provider asked for a longer wait than a review allows`);
         await sleep(backoff, this.signal);
         continue;
       }
@@ -88,7 +97,8 @@ export class ModelGateway {
         if (parsed.ok) return parsed.value;
       }
       // One more try for a malformed or cut-off reply. A second failure means the prompt is the problem.
-      if (schemaRecoveries++ >= 1) throw new ModelUnavailable(`The model did not return a usable reply (${reply.stop})`);
+      if (schemaRecoveries++ >= 1)
+        throw new ModelUnavailable(`The model did not return a usable reply (${reply.stop})`);
       this.telemetry.count("review_schema_recoveries_total");
       if (reply.stop === "truncated") {
         // The same limit would cut it off at the same place.
