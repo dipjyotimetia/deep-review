@@ -68,7 +68,7 @@ The pipeline is a fixed sequence of bounded steps in [`src/orchestrator/pipeline
 
 **Nothing verified gets lost.** Findings over the comment limit, or with a position that GitHub refuses, are listed in the summary. The next summary replaces it, so their code does not count as finished and is reviewed again.
 
-**A review can be continued.** Before 0.5, anything short of `complete` started over, and a change that was too large for the budget stayed too large. Now the summary's hidden state lists the units that are finished: every planned pass over them succeeded, every finding in them was judged, and every verified one was posted. A unit is a hash of its path, symbol and changed lines. It is reviewed again when it or something it uses changes. Other settings, another version or a rebase start over.
+**A review can be continued.** If anything short of `complete` started over, a change that is too large for the budget would stay too large. So the summary's hidden state lists the units that are finished: every planned pass over them succeeded, every finding in them was judged, and every verified one was posted. A unit is a hash of its path, symbol and changed lines. It is reviewed again when it or something it uses changes. Other settings, another version or a rebase start over.
 
 **Files that nobody reads are named.** Every changed file is either reviewed or listed in the report with a reason. Those that can carry a change nobody notices come first in the summary.
 
