@@ -39,8 +39,10 @@ const SummaryMark = z.object({
   engine: z.string(),
   policy: z.string().optional(),
   complete: z.boolean(),
-  /** Verified findings that only this summary mentions. The next summary replaces it, so they have to be found again. */
-  unposted: z.number().optional(),
+  /** Keys of the units that need no further look. Missing when that is all of them. */
+  done: z.string().regex(/^[0-9a-f]*$/).optional(),
+  /** What the judge turned down, so that nobody pays for the same proposal twice. */
+  rejected: z.array(z.object({ unit: z.string(), fp: z.string(), text: z.string() })).optional(),
 });
 export type SummaryState = z.infer<typeof SummaryMark>;
 
@@ -112,6 +114,22 @@ export function knownFindings(comments: Comment[], bot: string): KnownFinding[] 
     }
   }
   return out;
+}
+
+/** A finding that a person or the judge took back after a reply. */
+export interface ClosedFinding {
+  commentId: number;
+  pullRequest: number;
+  category: string;
+  text: string;
+}
+
+export function mistakes(comments: Comment[], bot: string, pullRequest = 0): ClosedFinding[] {
+  return comments.flatMap((c) => {
+    const mark = c.author === bot ? decode("finding", FindingMark, c.body) : null;
+    if (mark?.closed !== "rejected" && mark?.closed !== "withdrawn") return [];
+    return [{ commentId: c.id, pullRequest: c.pullRequest ?? pullRequest, category: mark.category, text: mark.text }];
+  });
 }
 
 /** What became of the comments so far. Acting on a comment says more about its worth than a reaction does. */

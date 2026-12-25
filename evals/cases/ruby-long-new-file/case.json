@@ -1,0 +1,40 @@
+{
+  "description": "A file of more than 900 lines in a language without a parser. The defect is far below the first 400 lines.",
+  "tags": [
+    "ruby",
+    "long"
+  ],
+  "pullRequest": {
+    "title": "Add the import steps"
+  },
+  "defects": [
+    {
+      "path": "lib/importer.rb",
+      "lines": [
+        703,
+        703
+      ],
+      "severity": "high",
+      "note": "The loop never changes attempts, so it does not end."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "retry_limit loops forever",
+      "claim": "attempts never changes inside the loop, so any value from 1 to 5 never leaves it.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "lib/importer.rb",
+        "quote": "    attempts <= 5 || raise(\"too many\") while attempts > 0"
+      },
+      "symbols": [
+        "retry_limit"
+      ],
+      "outcome": "published",
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

@@ -27,6 +27,8 @@ export interface Comment {
   replyTo?: number;
   /** Written by a person who owns the repository, belongs to its organisation or was invited to it. */
   trusted?: boolean;
+  /** Only when the comments come from more than one pull request. */
+  pullRequest?: number;
 }
 
 export interface ReviewThread {
@@ -61,6 +63,8 @@ export interface GitHubPort {
   pullRequest(): Promise<PullRequest>;
   mergeBase(base: string, head: string): Promise<string>;
   reviewComments(): Promise<Comment[]>;
+  /** The latest ones in the whole repository. */
+  recentReviewComments(): Promise<Comment[]>;
   issueComments(): Promise<Comment[]>;
   createReview(commitSha: string, body: string, comments: InlineComment[]): Promise<void>;
   createIssueComment(body: string): Promise<void>;

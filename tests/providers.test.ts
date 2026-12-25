@@ -6,6 +6,7 @@ import * as z from "zod/v4";
 import { PriceTable } from "../src/budget/pricing.ts";
 import { parseConfig } from "../src/config/load.ts";
 import type { ProviderId } from "../src/models/catalog.ts";
+import { AnthropicProvider } from "../src/models/anthropic.ts";
 import { CliProvider, type CliProviderId } from "../src/models/cli.ts";
 import { GeminiProvider } from "../src/models/gemini.ts";
 import { OpenAICompatibleProvider, OpenAIProvider } from "../src/models/openai.ts";
@@ -29,6 +30,16 @@ const server = Bun.serve({
 const url = `http://localhost:${server.port}`;
 afterAll(() => server.stop(true));
 beforeEach(() => void (seen = []));
+
+describe("anthropic", () => {
+  test("caches the part of a prompt that the next pass repeats, and only that", async () => {
+    answer = () => Response.json({ id: "m", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", stop_sequence: null, content: [{ type: "text", text: '{"ok":true}' }], usage: { input_tokens: 1, output_tokens: 1 } });
+    const provider = new AnthropicProvider("k", url);
+    await provider.generate({ ...request("anthropic", "m"), user: "EVIDENCE task", sharedPrefix: 9 }, signal);
+    await provider.generate(request("anthropic", "m"), signal);
+    expect(seen.map((s) => s.body.messages[0].content)).toEqual([[{ type: "text", text: "EVIDENCE ", cache_control: { type: "ephemeral" } }, { type: "text", text: "task" }], "USER"]);
+  });
+});
 
 describe("openai", () => {
   const response = (over = {}) =>

@@ -31,10 +31,14 @@ export function sameIssue(a: Issue, b: Issue): boolean {
   if (a.path !== b.path) return a.category === b.category && alike >= 0.6;
   const distance = a.side === b.side ? Math.abs(a.line - b.line) : Number.POSITIVE_INFINITY;
   const sameSymbol = a.symbol !== "" && a.symbol === b.symbol;
-  if (distance === 0) return a.category === b.category || alike >= 0.15;
+  // One line can have two defects, so the place alone proves nothing. What the words leave open is up to the judge.
+  if (distance === 0) return alike >= (a.category === b.category ? 0.1 : 0.15);
   if (distance <= 3 && a.category === b.category) return alike >= 0.15;
   return (sameSymbol || distance <= 10) && alike >= 0.3;
 }
+
+/** The same line, but words that may or may not mean the same defect. */
+export const sameSpot = (a: Issue, b: Issue): boolean => a.path === b.path && a.side === b.side && a.line === b.line;
 
 /** Input order matters: the first member of a cluster represents it. */
 export function cluster<T>(items: T[], issue: (item: T) => Issue): T[][] {
@@ -56,3 +60,6 @@ export function fingerprint(f: { origin: string; category: Category; path: strin
   const rule = f.origin === "llm" ? f.category : f.origin;
   return sha256([rule, f.path, f.symbol, f.anchorText.replace(/\s+/g, "")].join("\0")).slice(0, 32);
 }
+
+/** For a second defect on a line that already has one with this fingerprint. */
+export const nextFingerprint = (taken: string, text: string): string => sha256([taken, text].join("\0")).slice(0, 32);

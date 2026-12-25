@@ -1,0 +1,52 @@
+{
+  "description": "The claim is refuted by a check two callers up. The judge has to follow the path instead of giving up.",
+  "tags": [
+    "python",
+    "clean",
+    "lookup"
+  ],
+  "pullRequest": {
+    "title": "Avoid floats for money"
+  },
+  "defects": [],
+  "scripted": [
+    {
+      "title": "Amounts without a fraction crash",
+      "claim": "split returns one part when the text has no dot, and unpacking fails.",
+      "category": "correctness",
+      "severity": "medium",
+      "anchor": {
+        "path": "money/cents.py",
+        "quote": "    whole, fraction = text.split(\".\")"
+      },
+      "symbols": [
+        "cents"
+      ],
+      "outcome": "rejected",
+      "asks": [
+        {
+          "lookups": [
+            {
+              "kind": "callers",
+              "target": "cents"
+            }
+          ],
+          "shows": "def to_row"
+        },
+        {
+          "lookups": [
+            {
+              "kind": "callers",
+              "target": "to_row"
+            }
+          ],
+          "shows": "AMOUNT.fullmatch"
+        }
+      ],
+      "verdict": {
+        "verdict": "reject",
+        "decision_reason": "load_all is the only way in and lets only amounts with two decimals through."
+      }
+    }
+  ]
+}

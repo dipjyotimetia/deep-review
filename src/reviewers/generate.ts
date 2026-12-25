@@ -1,14 +1,15 @@
 import generatorPrompt from "../../prompts/generator.md" with { type: "text" };
+import overviewPrompt from "../../prompts/overview.md" with { type: "text" };
 import { HIGH_RISK } from "../analysis/risk.ts";
 import type { Config, Profile } from "../config/schema.ts";
 import { GenerationSchema, type Candidate, type Category, type ChangeUnit, type Evidence, type GeneratedFinding } from "../contracts.ts";
-import { estimateTokens } from "../evidence/store.ts";
+import { evidenceTokens } from "../evidence/store.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { roleSettings } from "../models/provider.ts";
 import type { EvidenceBundle } from "../retrieval/retriever.ts";
 import { redactSecrets, revealInvisible } from "../security/text.ts";
 import { LENSES, packsFor } from "./packs.ts";
-import { untrusted, type EvidenceRenderer } from "./prompt.ts";
+import type { EvidenceRenderer } from "./prompt.ts";
 
 export interface WorkPackage {
   units: ChangeUnit[];
@@ -28,7 +29,7 @@ export function packageUnits(units: ChangeUnit[], bundles: Map<string, EvidenceB
     if (!bundle || bundle.change.length === 0) continue;
     const highRisk = unit.riskScore >= HIGH_RISK;
     const items = [...bundle.change, ...bundle.context];
-    const cost = (into: Evidence[]) => items.filter((e) => !into.includes(e)).reduce((n, e) => n + estimateTokens(e.content), 0);
+    const cost = (into: Evidence[]) => items.filter((e) => !into.includes(e)).reduce((n, e) => n + evidenceTokens(e), 0);
     const target = packages.find((p) => p.highRisk === highRisk && p.tokens + cost(p.evidence) <= maxTokens);
     if (target) {
       target.tokens += cost(target.evidence);
@@ -61,6 +62,51 @@ export interface GenerationContext {
   rulesText: string;
   pullRequest: { title: string; body: string };
   cacheSystem: boolean;
+  /** Another pass over the same package follows. */
+  cachePackage: boolean;
+}
+
+/** Kinds of defects that only show when two files are compared. */
+export const OVERVIEW_CATEGORIES: Category[] = ["correctness", "api-compatibility", "data-integrity", "reliability"];
+
+/** The changes alone, riskiest first, as many as fit. Null when they all come from one file. */
+export function overviewOf(units: ChangeUnit[], bundles: Map<string, EvidenceBundle>, maxTokens: number): WorkPackage | null {
+  const pkg: WorkPackage = { units: [], evidence: [], highRisk: false, risk: 0 };
+  let budget = maxTokens;
+  for (const unit of units) {
+    const items = (bundles.get(unit.id)?.change ?? []).filter((e) => !pkg.evidence.includes(e));
+    const cost = items.reduce((n, e) => n + evidenceTokens(e), 0);
+    if (cost > budget) continue;
+    budget -= cost;
+    pkg.units.push(unit);
+    pkg.evidence.push(...items);
+  }
+  return new Set(pkg.units.map((u) => u.path)).size > 1 ? pkg : null;
+}
+
+/** Description, list of changes and evidence. */
+function material(pkg: WorkPackage, ctx: GenerationContext): string {
+  const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(0, 2000);
+  const changes = pkg.units
+    .map((u) => `- ${u.path}${u.symbol ? ` ${u.symbol}` : ""}: ${u.changeType}${u.riskFactors.length ? ` (${u.riskFactors.join(", ")})` : ""}`)
+    .join("\n");
+  return ctx.renderer.untrusted(`Pull request description:\n${description}\n\nChanged code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`);
+}
+
+/** One look at all changes together. It is told to leave alone what the other passes can see. */
+export async function compareChanges(pkg: WorkPackage, categories: Category[], ctx: GenerationContext): Promise<Omit<Candidate, "id">[]> {
+  const reply = await ctx.gateway.call(
+    {
+      task: "overview",
+      ...roleSettings(ctx.config.models.generator),
+      system: systemPrompt(ctx.rulesText),
+      cacheSystem: ctx.cacheSystem,
+      user: `${material(pkg, ctx)}\n\n${overviewPrompt.trim()}\n\nUse only these categories: ${categories.join(", ")}.`,
+      schema: GenerationSchema,
+    },
+    "discovery",
+  );
+  return reply.findings.map((f) => toCandidate(f, pkg));
 }
 
 export async function generateFindings(
@@ -69,21 +115,17 @@ export async function generateFindings(
   role: "generator" | "direct-reviewer",
   ctx: GenerationContext,
 ): Promise<Omit<Candidate, "id">[]> {
-  const code = pkg.evidence.map((e) => e.content).join("\n");
-  const packs = packsFor(pkg.units, code);
-  const description = redactSecrets(revealInvisible(`${ctx.pullRequest.title}\n\n${ctx.pullRequest.body}`)).slice(0, 2000);
-  const changes = pkg.units
-    .map((u) => `- ${u.path}${u.symbol ? ` ${u.symbol}` : ""}: ${u.changeType}${u.riskFactors.length ? ` (${u.riskFactors.join(", ")})` : ""}`)
-    .join("\n");
-
-  const user = [
-    untrusted(`Pull request description:\n${description}\n\nChanged code:\n${revealInvisible(changes)}\n\n${ctx.renderer.render(pkg.evidence)}`),
+  const packs = packsFor(pkg.units, pkg.evidence.map((e) => e.content).join("\n"));
+  const shared = [
+    material(pkg, ctx),
     packs.length > 0 ? `Known failure patterns for this code:\n\n${packs.map((p) => `${p.name}:\n${p.text.trim()}`).join("\n\n")}` : "",
-    `In this pass, look only for these kinds of defects:\n${categories.map((c) => `- ${LENSES[c]}`).join("\n")}`,
-    `Use only these categories: ${categories.join(", ")}.`,
   ]
     .filter(Boolean)
     .join("\n\n");
+  const task = [
+    `In this pass, look only for these kinds of defects:\n${categories.map((c) => `- ${LENSES[c]}`).join("\n")}`,
+    `Use only these categories: ${categories.join(", ")}.`,
+  ].join("\n\n");
 
   const reply = await ctx.gateway.call(
     {
@@ -91,7 +133,8 @@ export async function generateFindings(
       ...roleSettings(ctx.config.models[role]),
       system: systemPrompt(ctx.rulesText),
       cacheSystem: ctx.cacheSystem,
-      user,
+      ...(ctx.cachePackage ? { sharedPrefix: shared.length } : {}),
+      user: `${shared}\n\n${task}`,
       schema: GenerationSchema,
     },
     "discovery",

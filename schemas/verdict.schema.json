@@ -17,9 +17,29 @@
     "missing_evidence": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "definition",
+              "callers",
+              "lines",
+              "base",
+              "text"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "description": "definition, callers: one name. lines: \"path:start-end\" in the new version. base: a name or \"path:start-end\" before the change. text: exact text to search for in all files, settings included"
+          }
+        },
+        "required": [
+          "kind",
+          "target"
+        ]
       },
-      "description": "Identifiers whose definitions are needed to decide; empty if none"
+      "description": "Code that is needed to decide; empty if none"
     },
     "unresolved_assumptions": {
       "type": "array",

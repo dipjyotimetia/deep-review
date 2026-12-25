@@ -8,6 +8,7 @@ import type { Config } from "../config/schema.ts";
 import { GitRepo } from "../git/repo.ts";
 import type { ModelProvider } from "../models/provider.ts";
 import { FULL_PIPELINE, runPipeline, type Features, type PipelineResult } from "../orchestrator/pipeline.ts";
+import { evidenceView } from "../telemetry/report.ts";
 import { Telemetry } from "../telemetry/telemetry.ts";
 import { POLICY_VERSION } from "../version.ts";
 import type { Matcher } from "./matcher.ts";
@@ -36,6 +37,8 @@ export const CaseSchema = z.object({
   earlier: z
     .object({ path: z.string(), line: z.int(), symbol: z.string().default(""), category: z.enum(CATEGORIES), text: z.string(), reply: z.string(), withdrawn: z.boolean() })
     .optional(),
+  /** Changed files that nobody can review, and that the summary has to name. */
+  unread: z.array(z.string()).default([]),
   scripted: z.array(z.custom<ScriptedFinding>()).default([]),
 });
 export type CaseFile = z.infer<typeof CaseSchema>;
@@ -54,14 +57,17 @@ export async function loadCases(dataset: string): Promise<EvalCase[]> {
 
 /** One step per architectural claim, so each stage has to earn its cost. */
 export const EXPERIMENTS = {
-  baseline: { features: { context: false, verification: false, judge: false, directReview: false }, config: {} },
-  context: { features: { context: true, verification: false, judge: false, directReview: false }, config: {} },
-  verified: { features: { context: true, verification: true, judge: false, directReview: false }, config: {} },
-  judged: { features: { directReview: false }, config: { counterexamples: "off", "second-judge": "off" } },
-  adversarial: { features: { directReview: false }, config: {} },
+  baseline: { features: { context: false, verification: false, judge: false, directReview: false, overview: false }, config: {} },
+  context: { features: { context: true, verification: false, judge: false, directReview: false, overview: false }, config: {} },
+  verified: { features: { context: true, verification: true, judge: false, directReview: false, overview: false }, config: {} },
+  judged: { features: { directReview: false, overview: false }, config: { counterexamples: "off", "second-judge": "off" } },
+  adversarial: { features: { directReview: false, overview: false }, config: {} },
+  direct: { features: { overview: false }, config: {} },
   full: { features: {}, config: {} },
+  /** The same, but the judge names its verdict before it gives its reasons. */
+  "verdict-first": { features: { verdictFirst: true }, config: {} },
   /** The comparison that matters: one pass of the strong model with the same context. */
-  "single-strong": { features: { verification: false, judge: false, directReview: false, discovery: "direct-reviewer" }, config: {} },
+  "single-strong": { features: { verification: false, judge: false, directReview: false, overview: false, discovery: "direct-reviewer" }, config: {} },
 } as const satisfies Record<string, { features: Partial<Features>; config: Partial<Config["verification"]> }>;
 export type Experiment = keyof typeof EXPERIMENTS;
 
@@ -121,6 +127,14 @@ export interface CaseResult {
   highSeverityDefects: number;
   /** Published findings that point at nothing real. Only possible with verification turned off. */
   invalidReferences: number;
+  /** Published findings whose comment would show no evidence. */
+  withoutEvidence: number;
+  /** Files that should have been named as not reviewed, and were not. */
+  undisclosed: string[];
+  /** Prepared findings that did not end the way the case says. */
+  wrongOutcomes: string[];
+  /** Quality scores of what the judge accepted, for trying other limits without another run. */
+  scored: { quality: number; right: boolean }[];
   published: { title: string; location: string; matched: boolean }[];
   judge: JudgeCounts;
   /** Replies that ended in the wrong decision, or in none. */
@@ -160,7 +174,8 @@ export async function runCase(c: EvalCase, experiment: Experiment, provider: Mod
       features: { ...FULL_PIPELINE, ...setup.features },
     });
     const durationMs = Date.now() - telemetry.startedAt;
-    return { ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()), durationMs, result };
+    const wrongOutcomes = provider.name === "scripted" ? c.scripted.filter((f) => f.outcome && !result.records.some((r) => r.title === f.title && r.outcome === f.outcome)).map((f) => f.title) : [];
+    return { wrongOutcomes, ...score(c, result, needsMatcher ? await described(c, result, matcher!, signal) : new Map()), durationMs, result };
   } finally {
     await work.dispose();
   }
@@ -177,17 +192,18 @@ function earlier({ earlier: e }: EvalCase, head: string): Partial<Parameters<typ
 const TOLERANCE = 2;
 const isHigh = (severity: string): boolean => severity === "critical" || severity === "high";
 
+const isAt = (r: PipelineResult["records"][number], defects: EvalCase["defects"]): boolean =>
+  defects.some((d) => d.path === r.path && r.line !== null && r.line >= d.lines![0] - TOLERANCE && r.line <= d.lines![1] + TOLERANCE);
+
 /** Only defects with a position count, because dropped findings are not worth a model call to compare. */
 function scoreJudge(c: EvalCase, result: PipelineResult, missed: EvalCase["defects"]): JudgeCounts {
   const out: JudgeCounts = { rightAccepts: 0, wrongAccepts: 0, wrongRejects: 0, rightRejects: 0 };
   if (c.defects.some((d) => !d.lines)) return out;
-  const at = (r: PipelineResult["records"][number], defects: EvalCase["defects"]) =>
-    defects.some((d) => d.path === r.path && r.line !== null && r.line >= d.lines![0] - TOLERANCE && r.line <= d.lines![1] + TOLERANCE);
   for (const r of result.records) {
     // Without a verdict, or with a rule's own proof, no judge was asked.
     if (!r.verdict || r.evidenceLevel === "E4") continue;
-    if (r.verdict.verdict === "accept") out[at(r, c.defects) ? "rightAccepts" : "wrongAccepts"]++;
-    else out[at(r, missed) ? "wrongRejects" : "rightRejects"]++;
+    if (r.verdict.verdict === "accept") out[isAt(r, c.defects) ? "rightAccepts" : "wrongAccepts"]++;
+    else out[isAt(r, missed) ? "wrongRejects" : "rightRejects"]++;
   }
   return out;
 }
@@ -200,8 +216,9 @@ async function described(c: EvalCase, result: PipelineResult, matcher: Matcher, 
   return new Map([...pairs].map(([comment, defect]) => [comment, loose[defect]!]));
 }
 
-function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>): Omit<CaseResult, "durationMs"> {
+function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>): Omit<CaseResult, "durationMs" | "wrongOutcomes"> {
   const open = [...c.defects];
+  const evidence = evidenceView(result.records);
   const published: CaseResult["published"] = [];
   for (const [i, f] of [...result.publish, ...result.overflow].entries()) {
     const at = open.findIndex(
@@ -222,6 +239,11 @@ function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>):
     defects: c.defects.length,
     highSeverityDefects: c.defects.filter((d) => isHigh(d.severity)).length,
     invalidReferences: [...result.publish, ...result.overflow].filter((f) => f.anchor.line === 0).length,
+    withoutEvidence: [...result.publish, ...result.overflow].filter((f) => !f.verdict.supporting_evidence_ids.some((id) => evidence(id))).length,
+    undisclosed: c.unread.filter((path) => !result.coverage.skipped.some((s) => s.check && s.path === path)),
+    scored: c.defects.some((d) => !d.lines)
+      ? []
+      : result.records.flatMap((r) => (r.quality !== null && r.evidenceLevel !== "E4" && (r.outcome === "published" || r.outcome === "overflow" || r.gate === "score") ? [{ quality: r.quality, right: isAt(r, c.defects) }] : [])),
     published,
     costMicros: result.budget.spentMicros,
     overruns: result.budget.reservationOverruns,
@@ -231,6 +253,8 @@ function score(c: EvalCase, result: PipelineResult, pairs: Map<number, number>):
 export interface Metrics {
   cases: number;
   precision: number | null;
+  /** With this many findings, the true precision is above this in 95 of 100 cases. */
+  precisionAtLeast: number | null;
   recall: number | null;
   highSeverityRecall: number | null;
   f05: number | null;
@@ -240,6 +264,7 @@ export interface Metrics {
   /** Of the proposals at a reference defect, how many the judge let through. */
   judgeRecall: number | null;
   invalidReferences: number;
+  withoutEvidence: number;
   incompleteCases: number;
   medianCostMicros: number;
   p95DurationMs: number;
@@ -257,6 +282,35 @@ export function stability(runs: CaseResult[][]): number | null {
   return ratio(first.filter((r, i) => rest.every((run) => outcome(run[i]!) === outcome(r))).length, first.length);
 }
 
+/** Wilson's score interval, one-sided. A few good results are weak proof, and this says how weak. */
+export function lowerBound(right: number, all: number, z = 1.645): number | null {
+  if (all === 0) return null;
+  const p = right / all;
+  const centre = p + (z * z) / (2 * all);
+  const spread = z * Math.sqrt((p * (1 - p)) / all + (z * z) / (4 * all * all));
+  return Math.max(0, (centre - spread) / (1 + (z * z) / all));
+}
+
+export interface SweepRow {
+  minQuality: number;
+  findings: number;
+  precision: number | null;
+  precisionAtLeast: number | null;
+  /** Of the right findings that the judge accepted, how many this limit keeps. */
+  kept: number | null;
+}
+
+/** What other quality limits would have published. The answers are recorded, so this needs no model. */
+export function sweep(results: CaseResult[], limits = [70, 75, 80, 85, 90, 95]): SweepRow[] {
+  const all = results.flatMap((r) => r.scored);
+  const right = all.filter((s) => s.right).length;
+  return limits.map((minQuality) => {
+    const through = all.filter((s) => s.quality >= minQuality);
+    const good = through.filter((s) => s.right).length;
+    return { minQuality, findings: through.length, precision: ratio(good, through.length), precisionAtLeast: lowerBound(good, through.length), kept: ratio(good, right) };
+  });
+}
+
 const ratio = (a: number, b: number): number | null => (b === 0 ? null : a / b);
 const quantile = (values: number[], q: number): number => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
 
@@ -272,6 +326,7 @@ export function summarise(results: CaseResult[]): Metrics {
   return {
     cases: results.length,
     precision,
+    precisionAtLeast: lowerBound(tp, tp + sum((r) => r.falsePositives)),
     recall,
     highSeverityRecall: ratio(high - missedHigh, high),
     f05: precision === null || recall === null ? null : precision + recall === 0 ? 0 : (1.25 * precision * recall) / (0.25 * precision + recall),
@@ -279,6 +334,7 @@ export function summarise(results: CaseResult[]): Metrics {
     judgePrecision: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongAccepts)),
     judgeRecall: ratio(sum((r) => r.judge.rightAccepts), sum((r) => r.judge.rightAccepts + r.judge.wrongRejects)),
     invalidReferences: sum((r) => r.invalidReferences),
+    withoutEvidence: sum((r) => r.withoutEvidence),
     incompleteCases: results.filter((r) => r.status !== "complete").length,
     medianCostMicros: quantile(results.map((r) => r.costMicros), 0.5),
     p95DurationMs: quantile(results.map((r) => r.durationMs), 0.95),

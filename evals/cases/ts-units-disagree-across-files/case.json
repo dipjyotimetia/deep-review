@@ -1,0 +1,42 @@
+{
+  "description": "One file starts to write milliseconds, another still reads seconds. The files have different risks, so no single pass sees both.",
+  "tags": [
+    "typescript",
+    "cross-file"
+  ],
+  "pullRequest": {
+    "title": "Refund payments and tune the delay"
+  },
+  "defects": [
+    {
+      "path": "src/create.ts",
+      "lines": [
+        7,
+        7
+      ],
+      "severity": "high",
+      "note": "The delay is written in milliseconds and read in seconds."
+    }
+  ],
+  "scripted": [
+    {
+      "by": "overview",
+      "title": "The delay is a thousand times too long",
+      "claim": "createJob writes 30000 into delaySeconds, and dueAt multiplies it by 1000 again.",
+      "category": "correctness",
+      "severity": "high",
+      "anchor": {
+        "path": "src/create.ts",
+        "quote": "  await db.insert({ id, delaySeconds: 30_000 });"
+      },
+      "symbols": [
+        "createJob",
+        "dueAt"
+      ],
+      "outcome": "published",
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

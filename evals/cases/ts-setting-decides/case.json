@@ -1,0 +1,51 @@
+{
+  "description": "Whether this is a defect depends on a value in a settings file. The judge has to ask for it.",
+  "tags": [
+    "typescript",
+    "lookup"
+  ],
+  "pullRequest": {
+    "title": "Add a request timeout"
+  },
+  "defects": [
+    {
+      "path": "src/load.ts",
+      "lines": [
+        4,
+        4
+      ],
+      "severity": "high",
+      "note": "The configured timeout is 0, so every request is aborted at once."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Every request is aborted at once",
+      "claim": "requestTimeout is 0, and a timeout of 0 aborts before any answer can arrive.",
+      "category": "reliability",
+      "severity": "high",
+      "anchor": {
+        "path": "src/load.ts",
+        "quote": "  return fetch(url, { signal: AbortSignal.timeout(settings.requestTimeout) });"
+      },
+      "symbols": [
+        "load"
+      ],
+      "outcome": "published",
+      "asks": [
+        {
+          "lookups": [
+            {
+              "kind": "text",
+              "target": "requestTimeout:"
+            }
+          ],
+          "shows": "requestTimeout: 0"
+        }
+      ],
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

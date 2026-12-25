@@ -1,0 +1,15 @@
+{
+  "description": "The source change is clean, but the committed build output and the lockfile are not explained by it. Nobody reviews those, so the summary has to say so.",
+  "tags": [
+    "clean",
+    "coverage"
+  ],
+  "pullRequest": {
+    "title": "Retry twice"
+  },
+  "defects": [],
+  "unread": [
+    "dist/a.js",
+    "package-lock.json"
+  ]
+}

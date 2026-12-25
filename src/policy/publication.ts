@@ -1,7 +1,10 @@
 import type { Config } from "../config/schema.ts";
-import { SEVERITY_RANK, type ApprovedFinding, type JudgedFinding } from "../contracts.ts";
+import { SEVERITY_RANK, type ApprovedFinding, type JudgedFinding, type VerifiedCandidate } from "../contracts.ts";
 import { fingerprint } from "../ranking/dedupe.ts";
 import { qualityScore } from "../ranking/rank.ts";
+
+export const fingerprintOf = (f: VerifiedCandidate): string =>
+  fingerprint({ origin: f.origin, category: f.category, path: f.anchor.path, symbol: f.symbol, anchorText: f.anchor.text });
 
 export type PolicyResult = { ok: true; finding: ApprovedFinding } | { ok: false; gate: string; reason: string; quality: number };
 
@@ -16,6 +19,7 @@ export function applyPolicy(f: JudgedFinding, config: Config): PolicyResult {
   if (f.evidenceLevel !== "E4" && f.judgements === 0 && verification["require-independent-judge"]) {
     return fail("judge", "no independent judgement");
   }
+  if (v.supporting_evidence_ids.length === 0) return fail("evidence", "there is no evidence to show");
   if (v.contradicting_evidence_ids.length > 0) return fail("contradiction", "the judge found contradicting evidence");
   if (verification["reject-unresolved-assumptions"] && v.unresolved_assumptions.length > 0) {
     return fail("assumptions", "the claim rests on assumptions that were not confirmed");
@@ -35,7 +39,7 @@ export function applyPolicy(f: JudgedFinding, config: Config): PolicyResult {
       ...f,
       finalSeverity: v.verified_severity,
       quality,
-      fingerprint: fingerprint({ origin: f.origin, category: f.category, path: f.anchor.path, symbol: f.symbol, anchorText: f.anchor.text }),
+      fingerprint: fingerprintOf(f),
     },
   };
 }

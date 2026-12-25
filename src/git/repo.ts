@@ -167,8 +167,17 @@ export class GitRepo {
   async grep(sha: string, words: string[], maxPerFile = 20): Promise<GrepHit[]> {
     const safe = words.filter((w) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
     if (safe.length === 0) return [];
-    const args = ["grep", "-n", "-z", "-I", "-w", "-F", "--full-name", `--max-count=${maxPerFile}`];
-    for (const w of safe) args.push("-e", w);
+    return this.search(sha, ["-w", ...safe.flatMap((w) => ["-e", w])], maxPerFile);
+  }
+
+  /** Literal search for a piece of text in every file, for example the name of a setting. */
+  async grepText(sha: string, text: string, maxPerFile = 5): Promise<GrepHit[]> {
+    if (!/^[^\0\r\n]{3,100}$/.test(text)) return [];
+    return this.search(sha, ["-e", text], maxPerFile);
+  }
+
+  private async search(sha: string, what: string[], maxPerFile: number): Promise<GrepHit[]> {
+    const args = ["grep", "-n", "-z", "-I", "-F", "--full-name", `--max-count=${maxPerFile}`, ...what];
     const out = await this.run([...args, sha, "--"], [0, 1]);
     const hits: GrepHit[] = [];
     // With -z each record is "<sha>:<path>\0<line>\0<text>\n".

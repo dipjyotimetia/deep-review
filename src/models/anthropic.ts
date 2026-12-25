@@ -66,11 +66,19 @@ export class AnthropicProvider implements ModelProvider {
           ...(request.cacheSystem ? { cache_control: { type: "ephemeral" as const } } : {}),
         },
       ],
-      messages: [{ role: "user" as const, content: request.user }],
+      messages: [{ role: "user" as const, content: content(request) }],
       thinking: { type: "adaptive" as const },
       output_config: { effort: request.effort, format: zodOutputFormat(request.schema) },
     };
   }
+}
+
+function content({ user, sharedPrefix = 0 }: ModelRequest<unknown>) {
+  if (sharedPrefix <= 0 || sharedPrefix >= user.length) return user;
+  return [
+    { type: "text" as const, text: user.slice(0, sharedPrefix), cache_control: { type: "ephemeral" as const } },
+    { type: "text" as const, text: user.slice(sharedPrefix) },
+  ];
 }
 
 function toProviderError(error: unknown): ProviderError {

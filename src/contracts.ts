@@ -52,6 +52,8 @@ export type ChangeType = "added" | "modified" | "deleted" | "renamed";
 
 export interface ChangeUnit {
   id: string;
+  /** The same for the same change to the same code, wherever it moves in the file. */
+  key: string;
   path: string;
   oldPath: string;
   language: string;
@@ -77,7 +79,7 @@ export interface ChangeUnit {
 // Evidence
 // ---------------------------------------------------------------------------
 
-export type EvidenceKind = "change" | "base" | "definition" | "caller" | "test" | "lexical";
+export type EvidenceKind = "change" | "base" | "imports" | "definition" | "caller" | "test" | "text";
 
 export interface Evidence {
   id: string;
@@ -119,6 +121,18 @@ export type GeneratedFinding = z.infer<typeof GeneratedFindingSchema>;
 
 export const GenerationSchema = z.object({ findings: z.array(GeneratedFindingSchema) });
 
+/**
+ * What a judge may ask for. It names things, and our own code reads them from the commits, so this is not a tool
+ * that runs anything.
+ */
+export const LookupSchema = z.object({
+  kind: z.enum(["definition", "callers", "lines", "base", "text"]),
+  target: z
+    .string()
+    .describe('definition, callers: one name. lines: "path:start-end" in the new version. base: a name or "path:start-end" before the change. text: exact text to search for in all files, settings included'),
+});
+export type Lookup = z.infer<typeof LookupSchema>;
+
 export const CounterexampleSchema = z.object({
   challenges: z.array(
     z.object({
@@ -126,7 +140,7 @@ export const CounterexampleSchema = z.object({
       evidence_ids: z.array(z.string()),
     }),
   ),
-  lookup_identifiers: z.array(z.string()).describe("Symbols whose definition could disprove the finding"),
+  lookups: z.array(LookupSchema).describe("Code that could disprove the finding"),
 });
 export type Counterexamples = z.infer<typeof CounterexampleSchema>;
 
@@ -137,7 +151,7 @@ export type Counterexamples = z.infer<typeof CounterexampleSchema>;
 export const VerdictSchema = z.object({
   supporting_evidence_ids: z.array(z.string()),
   contradicting_evidence_ids: z.array(z.string()),
-  missing_evidence: z.array(z.string()).describe("Identifiers whose definitions are needed to decide; empty if none"),
+  missing_evidence: z.array(LookupSchema).describe("Code that is needed to decide; empty if none"),
   unresolved_assumptions: z.array(z.string()),
   decision_reason: z.string().describe("One or two sentences citing evidence IDs"),
   present_in_base: z
@@ -151,6 +165,17 @@ export const VerdictSchema = z.object({
   verdict: z.enum(["accept", "reject", "abstain"]),
 });
 export type Verdict = z.infer<typeof VerdictSchema>;
+
+const about = {
+  finding_id: z.string(),
+  duplicate_of: z.string().describe("ID of another listed finding with the same root cause, or empty"),
+};
+/** Several findings about the same code are judged in one call, each on its own. */
+export const JudgementsSchema = z.object({ judgements: z.array(z.object({ ...about, ...VerdictSchema.shape })) });
+export type Judgement = z.infer<typeof JudgementsSchema>["judgements"][number];
+/** Only for an experiment: which order judges better is a question for measurements. */
+const { verdict, ...reasons } = VerdictSchema.shape;
+export const VerdictFirstSchema = z.object({ judgements: z.array(z.object({ ...about, verdict, ...reasons })) });
 
 export const RevalidationSchema = z.object({
   supporting_evidence_ids: z.array(z.string()),
@@ -216,6 +241,8 @@ export interface JudgedFinding extends VerifiedCandidate {
   evidenceLevel: EvidenceLevel;
   /** How many independent judgements agreed. 0 for deterministic proofs. */
   judgements: number;
+  /** Models that accepted it, as "provider/model". */
+  judges: string[];
 }
 
 export interface ApprovedFinding extends JudgedFinding {

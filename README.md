@@ -20,11 +20,12 @@ permissions:
   contents: read
   pull-requests: write
 concurrency:
-  group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number }}
+  # Other labels get a group of their own, so that they do not cancel a review that is running.
+  group: ai-review-${{ github.repository }}-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name != 'ai-review-approved' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'ai-review-approved')
     runs-on: ubuntu-latest
     timeout-minutes: 20 # longer than the time limit of any profile
     steps:
@@ -35,6 +36,8 @@ jobs:
 ```
 
 Pin the action to a full commit SHA. Do not add a checkout of the pull request to this job: `pull_request_target` has access to secrets, and Deep Review reads the code as git objects without checking it out.
+
+If you change `security.approval-label`, change the label in the workflow too. After a push, the review waits `review.settle-seconds` (30 by default) for the next one, so that several pushes in a row cost one review.
 
 Pull requests from forks are reviewed after a maintainer adds the `ai-review-approved` label. The label stays valid for later pushes, so the most a fork can cost you is the budget per push.
 
@@ -96,6 +99,10 @@ Models that are not in the built-in price table need a price under `models.prici
 
 **Close what was fixed.** After a push, open findings whose code changed are checked again. Fixed ones get a note in the comment. GitHub only lets the workflow token resolve the thread as well if the job has `contents: write`. That is a lot of permission for a small convenience, so the example above leaves it out.
 
+**Go on where it stopped.** If the budget runs out, the summary says so, and the next run (a push, or "Re-run jobs") only reviews what is left. What the judge turned down is remembered as long as the code stays the same.
+
+**Say what it did not read.** The summary lists changed files that nobody reviewed, and puts those first that can hide something: committed build output, vendored code, submodules, links, and lockfiles that changed without their manifest.
+
 **Listen to replies.** Reply to a comment, and the next review acts on it. This needs no command:
 
 | Reply | What happens |
@@ -105,6 +112,20 @@ Models that are not in the built-in price table need a price under `models.prici
 | A reason, such as "the caller checks for null" | The judge reads it next to the code. If the code proves it, the finding is withdrawn. If not, the comment says why it stays open |
 
 Start the reply with those words. Only owners, members and collaborators count, and GitHub does not always show the workflow that somebody is a member of the organisation when they keep that private. Replies are read when a review runs, so after the next push. `review.read-replies: false` turns this off.
+
+When people turn down the same kind of finding again and again, in more than one pull request, the summary suggests adding a line to `.github/review-rules.md`. It never hides findings by itself.
+
+**Keep the report.** It has every decision, also about findings that were not published, and it is what you need to tune the limits. Give the step `id: review` and add:
+
+```yaml
+      - if: always() && steps.review.outputs.report-path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deep-review-report
+          path: ${{ steps.review.outputs.report-path }}
+```
+
+On a public repository, anyone can download it.
 
 **Code scanning.** The `sarif-path` output holds the verified findings. Give the step `id: review` and the job `security-events: write`:
 
@@ -144,9 +165,9 @@ bun src/cli.ts config validate
 | Snapshot | Base, head and merge base commits are fixed. If the pull request changes during the review, the result is discarded. |
 | Change units | Tree-sitter maps changed lines to functions and types, and rules score their risk. |
 | Evidence | Definitions, callers, tests and the previous version are collected. Each item gets an ID and a hash. |
-| Hypotheses | The small model reviews everything. The strong one reviews high-risk code directly as well. Static rules add their own, some of them with type information for TypeScript. |
+| Hypotheses | The small model reviews everything. The strong one reviews high-risk code directly as well. One more pass compares changes in different files. Static rules add their own, some of them with type information for TypeScript. |
 | Verification | Made-up IDs, quotes, symbols and positions are rejected without a model call. |
-| Judgement | The strong model tries to disprove each finding. Critical ones need a second acceptance. Missing context is looked up once. |
+| Judgement | The strong model tries to disprove each finding. Findings about the same code are judged together. The judge can ask for definitions, callers, settings and old code up to twice. Critical findings need a second acceptance. |
 | Policy | Mandatory gates, then a weighted score, then limits per file and per review. |
 | Publication | Existing comments are read before anything is posted, also after a timeout. |
 
@@ -160,11 +181,12 @@ Go, TypeScript, JavaScript, Python, Rust and Java are parsed with bundled gramma
 bun run eval --provider scripted                      # free: checks the pipeline's decisions
 bun run eval --provider anthropic                     # real models, costs money
 bun run eval --provider anthropic --experiment all    # what is each stage worth?
+bun src/cli.ts replay --repo ../some-repo --limit 30  # free: is the budget large enough for changes like yours?
 bun src/cli.ts import --format reviewbench --input ReviewBench --output evals/reviewbench --limit 20
 ```
 
-Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 17 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
+Scripted results always look perfect, because the replies are written in advance. They show that the gates work, not that the models find bugs. The 24 bundled cases are a smoke test. A quality claim needs a larger, human-reviewed dataset: see [evals/README.md](evals/README.md).
 
 ## Cost
 
-The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.
+The limit is enforced before every request: the worst case is reserved first, and a request that does not fit is not sent. A timeout counts as spent. If the budget runs out, the review is reported as incomplete. On 120 commits of four open source projects, with stand-in replies of a realistic size, the default of $0.15 finished 116 and cost $0.04 on average. Real replies can be longer. `replay` tells you the same for your repository. Changes too large for the limits are reviewed riskiest code first, and the summary says how much was covered. For those, raise `max-cost-usd` and `max-model-calls` together. Keep a spending limit in your provider's console as well, because only the provider knows the final bill. Subscriptions are counted at API prices where there is one, so the limit still holds back runaway use.

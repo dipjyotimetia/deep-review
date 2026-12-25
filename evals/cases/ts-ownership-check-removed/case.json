@@ -1,0 +1,40 @@
+{
+  "description": "A tenant check disappears. No word in the change hints at security, so it is only found when security is always asked about.",
+  "tags": [
+    "typescript",
+    "security"
+  ],
+  "pullRequest": {
+    "title": "Simplify the document lookup"
+  },
+  "defects": [
+    {
+      "path": "src/show.ts",
+      "lines": [
+        6,
+        6
+      ],
+      "severity": "high",
+      "note": "Documents of other tenants can be read."
+    }
+  ],
+  "scripted": [
+    {
+      "title": "Documents of other tenants can be read",
+      "claim": "The lookup no longer filters by tenant, so any id is returned.",
+      "category": "security",
+      "severity": "high",
+      "anchor": {
+        "path": "src/show.ts",
+        "quote": "  const found = await documents.find({ id });"
+      },
+      "symbols": [
+        "show"
+      ],
+      "outcome": "published",
+      "verdict": {
+        "verified_severity": "high"
+      }
+    }
+  ]
+}

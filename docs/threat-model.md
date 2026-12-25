@@ -5,7 +5,7 @@ The job holds an API key and a token that can write to pull requests, and it rea
 | Threat | What prevents it | What is left |
 |---|---|---|
 | Code execution | In the review job, code is read as git objects. No checkout, build, install or hooks. The type checker reads code but never runs it, in a process without credentials. Bun starts in the action's directory and ignores `.env` | Bugs in git or the WebAssembly parsers |
-| Prompt injection | Models have no tools. Source is wrapped in markers with a random part, and lookalikes are broken up. Invented findings still need real evidence and a judge | Hidden instructions could suppress a finding. Deterministic rules and the second discovery pass make that harder, not impossible |
+| Prompt injection | Models have no tools. Source is wrapped in markers with a random part, which is new for every review and removed from the text inside. A judge can ask for code by name, and only files of the two commits can come back. Invented findings still need real evidence and a judge | Hidden instructions could suppress a finding. Deterministic rules and the second discovery pass make that harder, not impossible |
 | Pull request changes the reviewer | Configuration and conventions come from the target branch. `pull_request_target` runs the target branch's workflow | A maintainer merges a bad configuration |
 | Secrets in prompts | Known formats and assigned credentials are redacted before a request | Formats that the patterns do not know |
 | Agent tools of a subscription's command | All tools are turned off, the environment holds only that command's sign-in, and it starts in an empty directory. A reply that used a tool is dropped | A new version of the command could add a tool. Pin the version you install |
@@ -15,11 +15,11 @@ The job holds an API key and a token that can write to pull requests, and it rea
 | Cost attacks | Fork label, budget per review, call limit, time limit, concurrency group | An approved fork can use the budget again with every push |
 | Malicious Markdown | HTML, links, images, mentions, issue references and commands are removed from model text | |
 | Forged state | Hidden markers only count in comments by the bot account | Another workflow that also posts as `github-actions[bot]` is trusted. Use a GitHub App token and `bot-login` to separate them |
-| Path traversal, symlinks | Paths are looked up in the git tree. Links and submodules are left out | |
-| Hidden files | `.gitattributes` from the pull request is ignored. Files that are too large are listed in the report and make the review partial | |
+| Path traversal, symlinks | Paths are looked up in the git tree. Links and submodules are never followed, and are named in the summary | |
+| Hidden files | `.gitattributes` from the pull request is ignored. Files that are too large make the review partial. Changed files that nobody reads are listed in the summary, and build output, vendored code, submodules, links and unexplained lockfiles come first | A person has to look at them |
 | Forged linter or test results | SARIF from other jobs is limited in size and only gives the judge something to check. Test results are tied to the plan and the commits, and can only confirm a published finding | Code in the sandbox can make its own test fail, and so fake a confirmation |
 | Sandbox escape | The reproduce job is separate, has no secrets and cannot write. The container has no network, capabilities, writable disk or root user | A container shares the kernel with its host. Use throwaway runners and never a self-hosted one |
 | Resource exhaustion | Limits for file size, parse time, nodes and output | A very large repository can be slow to fetch |
 | Supply chain | Bundled dependencies, lockfile, pinned actions, checksums, SBOM and provenance on releases | Trust in Bun and in `setup-bun` |
 
-Source excerpts are sent to every provider that is named in the configuration or that the action has a key for, and with a subscription to the service behind it. Check that this is acceptable for your code before you enable the action.
+Source excerpts are sent to every provider that is named in the configuration or that the action has a key for, and with a subscription to the service behind it. A judge can also ask for lines of settings and documentation, so exclude files under `paths.exclude` that must not leave the repository. Check that this is acceptable for your code before you enable the action.

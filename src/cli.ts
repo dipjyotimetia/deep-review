@@ -5,9 +5,10 @@ import { parseArgs } from "node:util";
 import { configDigest, parseConfig } from "./config/load.ts";
 import type { Config } from "./config/schema.ts";
 import type { ReviewSnapshot } from "./contracts.ts";
-import { EXPERIMENTS, loadCases, runCase, stability, summarise, type CaseResult, type Experiment } from "./evals/harness.ts";
+import { EXPERIMENTS, loadCases, runCase, stability, summarise, sweep, type CaseResult, type Experiment } from "./evals/harness.ts";
 import { FORMATS, importBenchmark, type Format, type Lookup } from "./evals/importers.ts";
 import { modelMatcher, type Matcher } from "./evals/matcher.ts";
+import { bySize, codeCommits, replay, StandInProvider, type Replayed } from "./evals/replay.ts";
 import { ScriptedProvider } from "./evals/scripted.ts";
 import { GitRepo } from "./git/repo.ts";
 import { GitHubClient } from "./github/client.ts";
@@ -27,6 +28,7 @@ const USAGE = `deep-review ${ENGINE_VERSION}
   reviewer review --repo owner/repo --pr 142 [--dry-run]   review a pull request
   reviewer explain --finding F-001 [--report FILE]         show why a finding was published or dropped
   reviewer evaluate [--dataset DIR] [--experiment NAME|all] [--provider NAME] [--runs N]
+  reviewer replay --repo DIR [--limit 30]                 real commits, stand-in replies: is the budget large enough?
   reviewer import --format reviewbench|martian|swe-prbench --input DIR --output DIR [--limit N]
   reviewer config validate [FILE]
 
@@ -235,20 +237,25 @@ async function evaluate(): Promise<number> {
     );
     const results = rounds.flat();
     for (const r of results) {
-      const good = r.falsePositives === 0 && r.missed.length === 0 && r.wrongAnswers === 0;
+      const good = r.falsePositives === 0 && r.missed.length === 0 && r.wrongAnswers + r.withoutEvidence + r.undisclosed.length + r.wrongOutcomes.length === 0;
       if (!good) regressions++;
       if (name === "full" || names.length === 1) {
-        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}`);
+        console.log(`${good ? "ok  " : "MISS"} ${r.id}${r.falsePositives ? `  false positives: ${r.falsePositives}` : ""}${r.missed.length ? `  missed: ${r.missed.length}` : ""}${r.wrongAnswers ? "  reply handled wrongly" : ""}${r.withoutEvidence ? "  no evidence shown" : ""}${r.undisclosed.length ? `  not named: ${r.undisclosed.join(", ")}` : ""}${r.wrongOutcomes.length ? `  ended wrongly: ${r.wrongOutcomes.join("; ")}` : ""}`);
       }
     }
     const m = { ...summarise(results), stability: stability(rounds) };
     const pct = (x: number | null) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
     console.log(
-      `${name.padEnd(14)} precision ${pct(m.precision)}  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
+      `${name.padEnd(14)} precision ${pct(m.precision)} (at least ${pct(m.precisionAtLeast)})  recall ${pct(m.recall)}  high-severity recall ${pct(m.highSeverityRecall)}  F0.5 ${m.f05?.toFixed(3) ?? "n/a"}  clean ${pct(m.cleanWithoutFindings)}  invalid refs ${m.invalidReferences}  median $${(m.medianCostMicros / 1e6).toFixed(4)}`,
     );
     if (m.judgePrecision !== null || m.judgeRecall !== null) console.log(`${"".padEnd(14)} judge alone: precision ${pct(m.judgePrecision)}  recall ${pct(m.judgeRecall)}`);
     if (m.stability !== null) console.log(`${"".padEnd(14)} same result in all ${runs} runs: ${pct(m.stability)} of cases`);
-    report[name] = { metrics: m, cases: results };
+    const limits = sweep(results);
+    if (!scripted && limits.some((l) => l.findings > 0)) {
+      console.log(`${"".padEnd(14)} with another min-quality-score:`);
+      for (const l of limits) console.log(`${"".padEnd(16)} ${l.minQuality}: ${l.findings} finding(s), precision ${pct(l.precision)} (at least ${pct(l.precisionAtLeast)}), keeps ${pct(l.kept)} of the right ones`);
+    }
+    report[name] = { metrics: m, sweep: limits, cases: results };
   }
   const path = join("evals/reports", `${values.provider ?? config.models.provider}-${Date.now()}.json`);
   await mkdir(dirname(path), { recursive: true });
@@ -256,6 +263,29 @@ async function evaluate(): Promise<number> {
   console.log(`\nReport: ${path}`);
   // Scripted runs have known answers for the full pipeline, so a difference is a regression.
   return scripted && values.experiment === "full" && regressions > 0 ? 1 : 0;
+}
+
+/** Says what a budget covers. No model is called, so it costs nothing and says nothing about findings. */
+async function replayHistory(): Promise<number> {
+  const limit = Number(values.limit ?? 30);
+  if (!values.repo || !Number.isInteger(limit) || limit < 1) throw new UsageError("Give --repo DIR and, if you like, --limit N");
+  const dir = values.repo;
+  const config = parseConfig(values.config ? await Bun.file(values.config).text() : null, overrides());
+  // It costs time and no money, so it does not matter here.
+  config.verification["type-analysis"] = false;
+  const signal = interrupt();
+  const rows: Replayed[] = [];
+  const queue = (await codeCommits(dir, limit)).values();
+  const worker = async () => {
+    for (const c of queue) rows.push(await replay(await GitRepo.local(dir, signal), c, config, new StandInProvider(), signal));
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  console.log(`${rows.length} commits, up to $${config.budget["max-cost-usd"]} and ${config.budget["max-model-calls"]} calls each. The replies are stand-ins, so this only measures cost and coverage.\n`);
+  for (const s of bySize(rows)) {
+    if (s.commits > 0) console.log(`${s.size.padEnd(16)} ${String(s.commits).padStart(4)} commits  ${String(s.incomplete).padStart(4)} incomplete  mean $${(s.meanCostMicros / 1e6).toFixed(3)}  ${s.meanCalls.toFixed(1)} calls`);
+  }
+  if (values.output) await Bun.write(values.output, JSON.stringify(rows, null, 2));
+  return 0;
 }
 
 async function importCases(): Promise<number> {
@@ -299,6 +329,7 @@ async function main(): Promise<number> {
   if (command === "review") return values.local ? reviewLocal() : reviewRemote();
   if (command === "explain") return explain();
   if (command === "evaluate") return evaluate();
+  if (command === "replay") return replayHistory();
   if (command === "import") return importCases();
   if (command === "config" && sub === "validate") return validateConfig();
   throw new UsageError(`Unknown command: ${positionals.join(" ")}`);

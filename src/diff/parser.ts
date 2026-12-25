@@ -16,6 +16,8 @@ export interface FileDiff {
   newPath: string;
   status: "added" | "modified" | "deleted" | "renamed";
   binary: boolean;
+  /** Only the permissions or the type of the file changed, or also those. */
+  modeChanged: boolean;
   hunks: Hunk[];
 }
 
@@ -55,12 +57,13 @@ export function parseDiff(text: string): FileDiff[] {
     if (line.startsWith("diff --git ")) {
       // For most files the paths are repeated below. This is the only source for mode-only and binary changes.
       const m = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/.exec(line);
-      file = { oldPath: m?.[1] ?? "", newPath: m?.[2] ?? "", status: "modified", binary: false, hunks: [] };
+      file = { oldPath: m?.[1] ?? "", newPath: m?.[2] ?? "", status: "modified", binary: false, modeChanged: false, hunks: [] };
       files.push(file);
       continue;
     }
     if (!file) continue;
-    if (line.startsWith("new file mode")) file.status = "added";
+    if (line.startsWith("new mode ")) file.modeChanged = true;
+    else if (line.startsWith("new file mode")) file.status = "added";
     else if (line.startsWith("deleted file mode")) file.status = "deleted";
     else if (line.startsWith("rename from ")) {
       file.status = "renamed";
